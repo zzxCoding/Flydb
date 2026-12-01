@@ -1,3 +1,4 @@
+import type { ChangeSet } from '@codemirror/state'
 import { computed, ref } from 'vue'
 export interface ConfigDocument { content: string; values: Record<string, string>; revision: string }
 export type ConvertDocument = (input: { content: string; values?: Record<string, string | null>; validate: boolean }) => Promise<ConfigDocument>
@@ -44,4 +45,24 @@ export function useConfigDraft(initial: Record<string, string>, load: () => Prom
   }
   function rebase(value: ConfigDocument) { baseline.value = value.content }
   return { fields, content, baseline, loaded, mode, dirty, fieldChanges, document, switchMode, reset, accept, rebase }
+}
+
+/** 编辑器按单字符换行计算位置。只替换改动区间，保留原文件其余行的实际换行符。 */
+export function applyTextChanges(source: string, changes: ChangeSet) {
+  const newline = source.match(/\r\n|\r|\n/)?.[0] || '\n'
+  const crlf = /\r\n/g
+  let match = crlf.exec(source), extra = 0, previous = 0
+  function rawOffset(position: number) {
+    while (match && match.index - extra < position) {
+      extra++
+      match = crlf.exec(source)
+    }
+    return position + extra
+  }
+  const parts: string[] = []
+  changes.iterChanges((from, to, _newFrom, _newTo, inserted) => {
+    parts.push(source.slice(previous, rawOffset(from)), inserted.toString().replace(/\r\n|\r|\n/g, newline))
+    previous = rawOffset(to)
+  })
+  return parts.join('') + source.slice(previous)
 }

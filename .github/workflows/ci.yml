@@ -31,7 +31,12 @@ jobs:
         with:
           node-version: '22'
           cache: npm
-          cache-dependency-path: flydb-web/frontend/package-lock.json
+          cache-dependency-path: |
+            flydb-web/frontend/package-lock.json
+            flydb-skills/mcp/package-lock.json
+      - name: Build the adapter included in the CLI distribution
+        working-directory: flydb-skills/mcp
+        run: npm ci && npm run build
       - name: Verify reactor
         run: ./mvnw -B verify
       - name: Assert Java 8 bytecode boundary

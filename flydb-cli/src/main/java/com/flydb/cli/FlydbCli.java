@@ -101,7 +101,7 @@ public final class FlydbCli {
             description = "面向各类 JDBC 数据库的 Schema 版本化迁移工具",
             subcommands = {MigrateCommand.class, InfoCommand.class, ValidateCommand.class,
                     BaselineCommand.class, RepairCommand.class, CleanCommand.class,
-                    UndoCommand.class, InitCommand.class, NewCommand.class, PreflightCommand.class, VersionCommand.class, WebCommand.class})
+                    UndoCommand.class, InitCommand.class, NewCommand.class, PreflightCommand.class, VersionCommand.class, WebCommand.class, ServeCommand.class, RemoteCommand.class})
     final class RootCommand implements Runnable {
         @Option(names = {"-c", "--config"}, description = "显式配置文件",
                 scope = CommandLine.ScopeType.INHERIT)
@@ -272,7 +272,25 @@ public final class FlydbCli {
         }
 
         PrintWriter out() { return FlydbCli.this.out; }
+        String env(String key) { return FlydbCli.this.environment.get(key); }
         Path workingDirectory() { return FlydbCli.this.workingDirectory; }
+
+        int serve(Path catalog, Path state, int port) throws Exception {
+            if (json) throw new FlydbException(ErrorCode.MISSING_REQUIRED_CONFIG, "serve 是持续运行的共享执行服务，不支持 --json");
+            Path directory = state == null ? Paths.get(System.getProperty("user.home"), ".flydb", "team") : workingDirectory.resolve(state);
+            try (com.flydb.web.TeamServer server = new com.flydb.web.TeamServer(workingDirectory.resolve(catalog),
+                    directory.toAbsolutePath().normalize(), installDirectory, environment, port, version())) {
+                server.start();
+                Thread shutdown = new Thread(server::close, "flydb-team-shutdown");
+                Runtime.getRuntime().addShutdownHook(shutdown);
+                try {
+                    out.println("Flydb 在线服务版 " + version() + " · " + server.origin());
+                    out.flush(); server.await(); return 0;
+                } finally {
+                    try { Runtime.getRuntime().removeShutdownHook(shutdown); } catch (IllegalStateException ignored) { }
+                }
+            }
+        }
 
         int web(int port, boolean noOpen, Path stateDirectory) throws Exception {
             if (json) throw new FlydbException(ErrorCode.MISSING_REQUIRED_CONFIG,
@@ -658,6 +676,15 @@ public final class FlydbCli {
         @Override public Integer call() throws Exception { return root.web(port, noOpen, stateDirectory); }
     }
 
+    @Command(name = "serve", mixinStandardHelpOptions = true, description = "启动在线服务版 Web 与远程 MCP")
+    static final class ServeCommand implements Callable<Integer> {
+        @ParentCommand RootCommand root;
+        @Option(names = "--catalog", required = true, description = "服务器管理的项目、制品与环境授权清单") Path catalog;
+        @Option(names = "--state-dir", description = "共享服务独立的状态目录") Path state;
+        @Option(names = "--port", defaultValue = "8822", description = "反向代理上游端口，0 自动选择") int port;
+        @Override public Integer call() throws Exception { return root.serve(catalog,state,port); }
+    }
+
     @Command(name = "version", mixinStandardHelpOptions = true,
             description = "输出 flydb 自身版本")
     static final class VersionCommand implements Runnable {
@@ -712,6 +739,10 @@ public final class FlydbCli {
     }
 
     static int exitCode(Throwable cause) {
+        if (cause instanceof RemoteClient.Failure) {
+            int status = ((RemoteClient.Failure)cause).status;
+            return status >= 400 && status < 500 ? 4 : 1;
+        }
         if (cause instanceof FlydbValidationException) return 2;
         if (cause instanceof FlydbException) {
             String code = ((FlydbException) cause).errorCode().code();
@@ -773,7 +804,7 @@ public final class FlydbCli {
     private static String version() {
         Package pkg = FlydbCli.class.getPackage();
         String implementation = pkg == null ? null : pkg.getImplementationVersion();
-        return implementation != null ? implementation : "0.3.9";
+        return implementation != null ? implementation : "0.3.10";
     }
 
     private static Path detectInstallDirectory() {

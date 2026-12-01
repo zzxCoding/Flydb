@@ -31,7 +31,9 @@ export interface Run {
   progress?: { confirmed: number; total: number; script: string }
   transactionResult?: { transaction: string; phase: string; script: string }
 }
+export type MigrationRunSummary = Pick<Run, 'id' | 'status' | 'startedAt' | 'endedAt'>
 export interface Bootstrap {
+  latestMigrations?: Record<string, MigrationRunSummary>
   groups?: string[]
   profiles: Profile[]; runs: Run[]; version: string; initialDirectory: string
   stateDirectory: string; driversDirectory: string; knownKeys: string[]; configDefaults?: Record<string, string>

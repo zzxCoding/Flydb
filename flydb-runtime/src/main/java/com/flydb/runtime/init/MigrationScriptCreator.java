@@ -33,8 +33,7 @@ public final class MigrationScriptCreator {
     // JVM 内先串行进入，避免文件锁重叠；目录中的文件锁同时协调独立的 CLI 进程。
     public static synchronized CreatedScript create(FlydbConfiguration config, Path workingDirectory,
             String description, String requestedVersion, Path directory) throws IOException {
-        if (!description.matches("[\\p{L}\\p{N}][\\p{L}\\p{N} _.-]*") || description.endsWith("."))
-            throw invalid("描述须以字母或数字开头，可包含空格、点、下划线和短横线");
+        validateDescription(description);
         List<Path> roots = new ArrayList<Path>();
         for (String location : config.locations()) {
             if (location.startsWith("filesystem:")) {
@@ -61,36 +60,65 @@ public final class MigrationScriptCreator {
              FileLock lock = channel.lock()) {
             SqlMigrationResolver resolver = new SqlMigrationResolver();
             List<ResolvedMigration> existing = resolver.resolveMigrations(config);
-            if (directory == null && config.locations().size() == 1) {
-                Set<Path> parents = new LinkedHashSet<Path>();
-                for (ResolvedMigration migration : existing) {
-                    if (migration.type() == MigrationType.SQL && migration.version() != null)
-                        parents.add(target.resolve(migration.script()).getParent());
-                }
-                if (parents.size() > 1) throw invalid("脚本分布在多个目录，请指定 --directory: " + parents);
-                if (!parents.isEmpty()) target = parents.iterator().next();
-            }
-            String version = requestedVersion == null ? nextVersion(existing, config) : requestedVersion;
-            MigrationVersion parsed = MigrationVersion.parse(version);
-            for (ResolvedMigration migration : existing) {
-                if (migration.type() != MigrationType.UNDO_SQL && parsed.equals(migration.version()))
-                    throw new FlydbException(ErrorCode.DUPLICATE_VERSION, "版本 " + version + " 已存在: " + migration.script());
-            }
-            String name = config.sqlMigrationPrefix() + version + config.sqlMigrationSeparator()
-                    + description.trim().replace(' ', '_') + config.sqlMigrationSuffix();
-            if (name.contains("/") || name.contains("\\") || Paths.get(name).isAbsolute()) throw invalid("配置的命名规则含路径分隔符");
-            Path file = target.resolve(name);
-            String relative = containing.relativize(file).toString().replace(File.separatorChar, '/');
-            ResolvedMigration candidate = resolver.describeCandidate(config, relative);
-            if (candidate == null || candidate.type() != MigrationType.SQL || !parsed.equals(candidate.version()))
-                throw invalid("当前发现规则无法识别 " + relative + "，请核对 --directory、命名与路径过滤");
+            if (directory == null && config.locations().size() == 1) target = target.resolve(defaultDirectory(existing));
+            CreatedScript suggestion = propose(config, existing, description, requestedVersion, containing.relativize(target));
+            Path file = containing.resolve(suggestion.path());
             try {
                 Files.createFile(file);
             } catch (FileAlreadyExistsException e) {
                 throw new FlydbException(ErrorCode.DUPLICATE_VERSION, "目标文件已存在: " + file, e);
             }
-            return new CreatedScript(file, version);
+            return new CreatedScript(file, suggestion.version());
         }
+    }
+
+    /** 在线编辑器使用制品的相对路径推断名称，不读取数据库或改动草稿。 */
+    public static CreatedScript suggest(FlydbConfiguration config, Collection<String> paths, String description,
+            String requestedVersion, Path relativeDirectory) {
+        validateDescription(description);
+        List<ResolvedMigration> existing = new SqlMigrationResolver().describeCandidates(config, paths);
+        Path parent = relativeDirectory == null ? defaultDirectory(existing) : relativeDirectory;
+        if (parent.isAbsolute() || parent.normalize().startsWith("..")) throw invalid("请选择版本内的相对目录");
+        CreatedScript result = propose(config, existing, description, requestedVersion, parent);
+        if (paths.contains(result.path().toString().replace(File.separatorChar, '/')))
+            throw new FlydbException(ErrorCode.DUPLICATE_VERSION, "目标文件已存在: " + result.path());
+        return result;
+    }
+
+    private static void validateDescription(String description) {
+        if (!description.matches("[\\p{L}\\p{N}][\\p{L}\\p{N} _.-]*") || description.endsWith("."))
+            throw invalid("描述须以字母或数字开头，可包含空格、点、下划线和短横线");
+    }
+
+    private static Path defaultDirectory(List<ResolvedMigration> existing) {
+        Set<Path> parents = new LinkedHashSet<>();
+        for (ResolvedMigration m : existing) {
+            if (m.type() == MigrationType.SQL && m.version() != null) {
+                Path parent = Paths.get(m.script()).getParent();
+                parents.add(parent == null ? Paths.get("") : parent);
+            }
+        }
+        if (parents.size() > 1) throw invalid("脚本分布在多个目录，请指定 --directory: " + parents);
+        return parents.isEmpty() ? Paths.get("") : parents.iterator().next();
+    }
+
+    private static CreatedScript propose(FlydbConfiguration config, List<ResolvedMigration> existing, String description,
+            String requestedVersion, Path target) {
+        String version = requestedVersion == null ? nextVersion(existing, config) : requestedVersion;
+        MigrationVersion parsed = MigrationVersion.parse(version);
+        for (ResolvedMigration migration : existing) {
+            if (migration.type() != MigrationType.UNDO_SQL && parsed.equals(migration.version()))
+                throw new FlydbException(ErrorCode.DUPLICATE_VERSION, "版本 " + version + " 已存在: " + migration.script());
+        }
+        String name = config.sqlMigrationPrefix() + version + config.sqlMigrationSeparator()
+                + description.trim().replace(' ', '_') + config.sqlMigrationSuffix();
+        if (name.contains("/") || name.contains("\\") || Paths.get(name).isAbsolute()) throw invalid("配置的命名规则含路径分隔符");
+        Path file = target.resolve(name);
+        String relative = file.toString().replace(File.separatorChar, '/');
+        ResolvedMigration candidate = new SqlMigrationResolver().describeCandidate(config, relative);
+        if (candidate == null || candidate.type() != MigrationType.SQL || !parsed.equals(candidate.version()))
+            throw invalid("当前发现规则无法识别 " + relative + "，请核对 --directory、命名与路径过滤");
+        return new CreatedScript(file, version);
     }
 
     private static String nextVersion(List<ResolvedMigration> migrations, FlydbConfiguration config) {

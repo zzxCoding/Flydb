@@ -114,11 +114,39 @@ public final class WebServer implements AutoCloseable {
     private ObjectNode bootstrap(boolean compact) throws IOException {
         ObjectNode result = StateJson.object().put("version", version).put("initialDirectory", working.toString())
                 .put("stateDirectory", state.toString()).put("driversDirectory", installation.resolve("drivers").toString());
-        result.set("profiles", profiles.list()); result.set("groups", profiles.groups()); result.set("runs", StateJson.MAPPER.valueToTree(compact ? runs.listSummaries(200) : runs.list(200)));
+        ArrayNode registered = profiles.list();
+        result.set("profiles", registered); result.set("groups", profiles.groups());
+        result.set("runs", StateJson.MAPPER.valueToTree(compact ? runs.listSummaries(200) : runs.list(200)));
+        if (compact) result.set("latestMigrations", latestMigrations(registered));
         result.set("knownKeys", StateJson.MAPPER.valueToTree(ConfigLoader.knownKeys()));
         result.set("configDefaults", StateJson.MAPPER.valueToTree(ConfigLoader.defaultValues()));
         return result;
     }
+    private ObjectNode latestMigrations(ArrayNode registered) throws IOException {
+        Map<String, String> byPath = new HashMap<String, String>();
+        Set<String> pending = new HashSet<String>();
+        for (JsonNode profile : registered) {
+            String id = profile.path("id").asText();
+            pending.add(id);
+            byPath.put(profile.path("configPath").asText(), id);
+        }
+        ObjectNode latest = StateJson.object();
+        // RunStore iterates newest-first. A legacy/CLI run may lack a profile ID;
+        // an explicit ID may never be reassigned based on its path.
+        runs.listSummaries(pending.size(), run -> {
+            if (!"migrate".equals(run.path("command").asText())) return false;
+            String id = run.path("profileId").asText("");
+            if (id.isEmpty()) id = byPath.get(run.path("configPath").asText());
+            if (!pending.remove(id)) return false;
+            ObjectNode entry = latest.putObject(id);
+            entry.put("id", run.path("id").asText()).put("status", run.path("status").asText("UNKNOWN"));
+            for (String field : Arrays.asList("startedAt", "endedAt"))
+                if (run.hasNonNull(field)) entry.set(field, run.get(field));
+            return true;
+        });
+        return latest;
+    }
+
     private void validateOrigin(HttpExchange exchange) {
         String host = exchange.getRequestHeaders().getFirst("Host");
         if (!("127.0.0.1:" + server.getAddress().getPort()).equals(host)) throw new WebException(403, "LOCAL_ONLY", "Use the printed loopback address");
@@ -148,18 +176,24 @@ public final class WebServer implements AutoCloseable {
         return false;
     }
     private ObjectNode body(HttpExchange exchange) throws IOException {
+        return body(exchange, requestDeadlines);
+    }
+    static ObjectNode body(HttpExchange exchange, ScheduledExecutorService requestDeadlines) throws IOException {
+        return body(exchange, requestDeadlines, 2 * 1024 * 1024);
+    }
+    static ObjectNode body(HttpExchange exchange, ScheduledExecutorService requestDeadlines, int limit) throws IOException {
         String contentType = exchange.getRequestHeaders().getFirst("Content-Type");
         if (contentType == null || !contentType.toLowerCase(Locale.ROOT).matches("application/json(?:\\s*;.*)?"))
             throw new WebException(415, "JSON_REQUIRED", "application/json required");
         byte[] bytes;
         ScheduledFuture<?> deadline = requestDeadlines.schedule(exchange::close, 15, TimeUnit.SECONDS);
-        try { bytes = readBounded(exchange.getRequestBody(), 2 * 1024 * 1024); }
+        try { bytes = readBounded(exchange.getRequestBody(), limit); }
         finally { deadline.cancel(false); }
         JsonNode node = StateJson.MAPPER.readTree(bytes);
         if (node == null || !node.isObject()) throw new WebException(400, "INVALID_REQUEST", "Expected JSON object");
         return (ObjectNode) node;
     }
-    private void staticFile(HttpExchange exchange, String path) throws IOException {
+    static void staticFile(HttpExchange exchange, String path) throws IOException {
         if (!"GET".equals(exchange.getRequestMethod()) && !"HEAD".equals(exchange.getRequestMethod()))
             throw new WebException(405, "METHOD_NOT_ALLOWED", "GET required");
         if ("/".equals(path)) path = "/index.html";
@@ -220,16 +254,16 @@ public final class WebServer implements AutoCloseable {
         }
         return output.toByteArray();
     }
-    private static void fail(HttpExchange exchange, int status, String code, String detail) throws IOException {
+    static void fail(HttpExchange exchange, int status, String code, String detail) throws IOException {
         if (exchange.getResponseCode() != -1) return;
         json(exchange, status, StateJson.object().put("code", code).put("detail", detail));
     }
-    private static void json(HttpExchange exchange, int status, JsonNode value) throws IOException {
+    static void json(HttpExchange exchange, int status, JsonNode value) throws IOException {
         byte[] bytes = StateJson.MAPPER.writeValueAsBytes(value);
         exchange.getResponseHeaders().set("Content-Type", "application/json; charset=utf-8");
         exchange.sendResponseHeaders(status, bytes.length); exchange.getResponseBody().write(bytes);
     }
-    private static String random() {
+    static String random() {
         byte[] value = new byte[32]; new SecureRandom().nextBytes(value); return Base64.getUrlEncoder().withoutPadding().encodeToString(value);
     }
     private static boolean same(String expected, String actual) {

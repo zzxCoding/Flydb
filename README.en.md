@@ -22,6 +22,8 @@ MySQL, PostgreSQL, Oracle and Chinese databases including OceanBase, TiDB, DM8, 
 ![Flydb local workbench with environment groups, migration state and Agent handoff](./docs/assets/flydb-workbench.en.png)
 *Actual workbench UI using fictional demonstration configurations and migration records.*
 
+Use `flydb web` for the personal workbench. In 0.3.10, `flydb serve` starts the [online service edition](./docs/getting-started/team-service.md). Users can register in the browser and issue tokens for agents or CI. Administrators can grant environment access. The browser, remote MCP and the `flydb remote` CLI share releases and execution records.
+
 ## Choose how you work
 
 | Your workflow | What Flydb provides |
@@ -37,7 +39,7 @@ MySQL, PostgreSQL, Oracle and Chinese databases including OceanBase, TiDB, DM8, 
 Download the ZIP from [Releases](https://github.com/zzxCoding/Flydb/releases/latest), extract it and run:
 
 ```bash
-cd flydb-cli-0.3.9
+cd flydb-cli-0.3.10
 bin/flydb web
 ```
 
@@ -103,7 +105,7 @@ See the [database getting-started guides](./docs/getting-started/README.md) for 
 - [x] **Agent distribution**: an MCP adapter (TypeScript, version-aware domain tools, writes unregistered by default) plus the Plan Artifact v1 plan digest; a built adapter ships in the CLI ZIP
 - [x] **Local workbench**: multiple configurations, groups, migration previews, execution records and Agent handoff
 - [ ] **Brownfield change intelligence**: impact analysis, application reference scanning, coverage with explicit unknowns
-- [ ] **Agent-safe change runtime**: a Plan → Validate → Risk → Approval → Apply → Verify protocol
+- [ ] **Agent-safe change runtime**: plan validation, risk assessment, execution and verification with organizational approval handled externally
 
 The roadmap indicates direction, not delivery commitments; see [ROADMAP.md](./ROADMAP.md) (in Chinese) for details and product boundaries.
 
@@ -143,7 +145,7 @@ Plain Java applications depend on `flydb-core`:
 <dependency>
   <groupId>io.github.zzxcoding</groupId>
   <artifactId>flydb-core</artifactId>
-  <version>0.3.9</version>
+  <version>0.3.10</version>
 </dependency>
 ```
 
@@ -154,13 +156,13 @@ Spring Boot applications pick the matching starter; it runs `migrate` during con
 <dependency>
   <groupId>io.github.zzxcoding</groupId>
   <artifactId>flydb-spring-boot-3-starter</artifactId>
-  <version>0.3.9</version>
+  <version>0.3.10</version>
 </dependency>
 <!-- Spring Boot 2.7 / Java 8 -->
 <dependency>
   <groupId>io.github.zzxcoding</groupId>
   <artifactId>flydb-spring-boot-2-starter</artifactId>
-  <version>0.3.9</version>
+  <version>0.3.10</version>
 </dependency>
 ```
 
@@ -204,7 +206,7 @@ The full reactor, including the Boot 3 modules, is built with Java 17; the Boot 
 ./mvnw verify
 ```
 
-The CLI distribution is generated at `flydb-cli/target/flydb-cli-0.3.9.zip`. The core module enforces an 80% JaCoCo line-coverage gate and zero non-test runtime dependencies via Maven Enforcer.
+The CLI distribution is generated at `flydb-cli/target/flydb-cli-0.3.10.zip`. The core module enforces an 80% JaCoCo line-coverage gate and zero non-test runtime dependencies via Maven Enforcer.
 
 Database integration contracts are skipped by default. Set `-Pmysql`/`-Ppostgresql` and `-Dflydb.integration.database=<dialect>` explicitly to start temporary databases and run the selected tests. The full matrix runs in `.github/workflows/ci.yml`.
 

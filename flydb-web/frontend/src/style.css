@@ -546,6 +546,12 @@
 .group-profile .profile-row { flex:1; min-width:0; padding-right:28px; }
 .profile-move { position:absolute; right:4px; width:24px; height:28px; opacity:.45; }
 .group-profile:hover .profile-move, .profile-move:focus-visible { opacity:1; }
+.group-profile.with-migration { display:grid; }
+.group-profile.with-migration .profile-move { top:10px; }
+.group-profile.with-migration .profile-row { margin-bottom:0; }
+.profile-migration { display:flex; flex-wrap:wrap; align-items:center; gap:5px; margin:0 6px 5px 33px; padding:4px 6px; text-align:left; font-size:11px; color:var(--secondary); border:0; border-radius:5px; background:none; }
+.profile-migration .status { font-size:inherit; gap:4px; }
+.profile-migration:hover, .profile-migration:focus-visible { background:var(--surface); }
 .group-empty { font-size:11px; line-height:1.6; padding:4px 12px 12px; color:var(--muted); }
 .group-drop-target { outline:1px dashed var(--accent); outline-offset:-1px; border-radius:6px; background:color-mix(in srgb, var(--accent) 8%, transparent); }
 .group-error { color:var(--danger); font-size:12px; padding:0 12px; overflow-wrap:anywhere; }
@@ -572,3 +578,7 @@
   .profile-options { width:100%; padding-top:0; justify-content:space-between; }
   .agent-copy-feedback { position:static; display:block; margin-top:4px; white-space:normal; }
 }
+
+/* 弹窗由组件库挂载在工作台外，显式沿用当前主题的文字层次。 */
+.n-modal.dialog-surface, .dialog-surface :is(h2, h3, h4, legend, summary) { color: var(--text); }
+.dialog-surface input::placeholder, .dialog-surface textarea::placeholder { color: var(--muted); opacity: 1; }

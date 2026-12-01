@@ -4,7 +4,7 @@
 
 ## 通道与格式
 
-- `--json` 是全局选项，作用于所有命令，可与 `--dry-run`、版本选择、路径过滤组合。
+- `--json` 适用于一次性 CLI 命令，可与 `--dry-run`、版本选择、路径过滤组合。长驻服务 `web` 和 `serve` 直接输出访问地址。
 - **stdout 恰好一行紧凑 JSON**（以换行结尾），可直接 `| jq`；**stderr 只有人类诊断**（逐脚本/语句级进度、失败执行快照、错误原文、`-X` 堆栈）。执行遥测不会写入 stdout，也不改变信封 schema。
 - 输出为 UTF-8。`--help` 输出永远是文本。
 - 退出码不变（见[错误码参考](errors.md#cli-退出码)）；`status` 与 `exitCode` 字段和进程退出码一致。
@@ -37,6 +37,8 @@ $ bin/flydb --json migrate
 | `error.code` | `FLYDB-xxxx` 错误码；参数用法错误与非 Flydb 异常为 `null`（凭 `exitCode` 分类） |
 | `error.detail` | 动态详情；密码与 URL 内嵌凭据已替换为 `****` |
 | `error.problems` | 校验类失败逐条 `{code, detail}`；其余为 `[]` |
+
+远程命令沿用相同信封，`command` 为操作名（例如 `preview`），`remote` 对象为在线服务的返回值。`apply` 返回 0 表示已取得执行任务，流水线以 `wait` 的退出码作为完成依据。任务失败或超时返回非零，核验失败返回 2；已取得的任务信息保留在 `remote`，可继续按编号查询。HTTP 请求错误的脱敏详情在 `error.detail`。
 
 ## 各命令载荷
 

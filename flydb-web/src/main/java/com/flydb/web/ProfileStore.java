@@ -84,29 +84,7 @@ final class ProfileStore {
             if (!original.revision().equals(required(input, "revision"))) throw new ConfigurationDocument.Conflict();
             edits.putAll(ConfigDocuments.edits(input.path("values")));
         }
-        String base = original.values().get("flydb.config-import");
-        if (inherit) {
-            if (edits.containsKey("flydb.config-import") || edits.containsValue(null))
-                throw new WebException(400, "INVALID_REQUEST", "Inherited fields can be overridden. Use an independent copy to remove fields.");
-            Path parent = target.getParent().toRealPath();
-            String reference = parent.getRoot().equals(source.getRoot())
-                    ? parent.relativize(source).toString() : source.toString();
-            edits.put("flydb.config-import", reference);
-        } else if (base != null && !edits.containsKey("flydb.config-import") && !Paths.get(base).isAbsolute()
-                && !source.getParent().equals(target.getParent())) {
-            edits.put("flydb.config-import", source.getParent().resolve(base).normalize().toString());
-        }
-        // 独立副本切换凭据来源时，需要移除源文件中的另一种凭据。
-        if (!inherit && edits.get("flydb.password.file") != null && !edits.get("flydb.password.file").isEmpty()
-                && !edits.containsKey("flydb.password")) {
-            edits.put("flydb.password", null);
-        } else if (!inherit && edits.get("flydb.password") != null && !edits.get("flydb.password").isEmpty()
-                && !edits.containsKey("flydb.password.file")) {
-            edits.put("flydb.password.file", null);
-        }
-        ConfigurationDocument template = inherit ? ConfigurationDocument.parse("") : original;
-        ConfigurationDocument copy = edits.isEmpty() ? template : template.withEdits(edits);
-        if (!edits.isEmpty()) com.flydb.runtime.config.ConfigLoader.validateDocumentValues(copy.values(), target);
+        ConfigurationDocument copy = ConfigDocuments.copy(original, source, target, edits, inherit);
         Files.createFile(target);
         try {
             StateJson.restrict(target, false);
@@ -161,7 +139,7 @@ final class ProfileStore {
         Path file = state.resolve("profiles.json");
         return Files.exists(file) ? (ObjectNode) StateJson.read(file) : StateJson.object();
     }
-    private ArrayNode groupNames(ObjectNode registry, ArrayNode all) {
+    static ArrayNode groupNames(ObjectNode registry, ArrayNode all) {
         Set<String> names = new LinkedHashSet<String>();
         for (JsonNode name : registry.path("groups")) if (name.isTextual() && !name.asText().isEmpty()) names.add(name.asText());
         for (JsonNode profile : all) if (!profile.path("group").asText().isEmpty()) names.add(profile.path("group").asText());
@@ -177,39 +155,44 @@ final class ProfileStore {
              FileLock lock = channel.lock()) {
             ObjectNode registry = registry();
             ArrayNode all = list();
-            List<String> names = new ArrayList<String>();
-            for (JsonNode name : groupNames(registry, all)) names.add(name.asText());
-            String action = required(input, "action"), name = input.path("name").asText();
-            if ("create".equals(action) || "rename".equals(action)) {
-                String next = bounded(required(input, "newName"), 80);
-                if (names.contains(next)) throw new WebException(409, "GROUP_EXISTS", "Group name already exists");
-                if ("create".equals(action)) names.add(next);
-                else {
-                    if (!names.contains(name)) throw new WebException(404, "GROUP_NOT_FOUND", "Group no longer exists");
-                    names.set(names.indexOf(name), next);
-                    for (JsonNode p : all) if (name.equals(p.path("group").asText())) ((ObjectNode) p).put("group", next);
-                }
-            } else if ("delete".equals(action) || "move".equals(action)) {
-                if (!names.contains(name)) throw new WebException(404, "GROUP_NOT_FOUND", "Group no longer exists");
-                if ("delete".equals(action)) {
-                    names.remove(name);
-                    for (JsonNode p : all) if (name.equals(p.path("group").asText())) ((ObjectNode) p).put("group", "");
-                } else {
-                    String before = input.path("before").asText();
-                    if (!before.isEmpty() && !names.contains(before)) throw new WebException(404, "GROUP_NOT_FOUND", "Destination group no longer exists");
-                    if (!name.equals(before)) { names.remove(name); names.add(before.isEmpty() ? names.size() : names.indexOf(before), name); }
-                }
-            } else if ("moveProfile".equals(action)) {
-                if (!name.isEmpty() && !names.contains(name)) throw new WebException(404, "GROUP_NOT_FOUND", "Destination group no longer exists");
-                String id = required(input, "profileId"); boolean found = false;
-                for (JsonNode p : all) if (id.equals(p.path("id").asText())) { ((ObjectNode) p).put("group", name); found = true; break; }
-                if (!found) throw new WebException(404, "PROFILE_NOT_FOUND", "Configuration is no longer registered");
-            } else throw new WebException(400, "INVALID_REQUEST", "Unknown group operation");
-            ArrayNode groups = StateJson.array(); for (String value : names) groups.add(value);
-            registry.set("profiles", all); registry.set("groups", groups);
+            ArrayNode groups = applyOrganization(registry, all, input);
             StateJson.write(state.resolve("profiles.json"), registry);
             return groups;
         }
+    }
+    /** 本机与在线工作台使用相同的分组、排序和移动规则。 */
+    static ArrayNode applyOrganization(ObjectNode registry, ArrayNode all, ObjectNode input) {
+        List<String> names = new ArrayList<String>();
+        for (JsonNode name : groupNames(registry, all)) names.add(name.asText());
+        String action = required(input, "action"), name = input.path("name").asText();
+        if ("create".equals(action) || "rename".equals(action)) {
+            String next = bounded(required(input, "newName"), 80);
+            if (names.contains(next)) throw new WebException(409, "GROUP_EXISTS", "Group name already exists");
+            if ("create".equals(action)) names.add(next);
+            else {
+                if (!names.contains(name)) throw new WebException(404, "GROUP_NOT_FOUND", "Group no longer exists");
+                names.set(names.indexOf(name), next);
+                for (JsonNode p : all) if (name.equals(p.path("group").asText())) ((ObjectNode) p).put("group", next);
+            }
+        } else if ("delete".equals(action) || "move".equals(action)) {
+            if (!names.contains(name)) throw new WebException(404, "GROUP_NOT_FOUND", "Group no longer exists");
+            if ("delete".equals(action)) {
+                names.remove(name);
+                for (JsonNode p : all) if (name.equals(p.path("group").asText())) ((ObjectNode) p).put("group", "");
+            } else {
+                String before = input.path("before").asText();
+                if (!before.isEmpty() && !names.contains(before)) throw new WebException(404, "GROUP_NOT_FOUND", "Destination group no longer exists");
+                if (!name.equals(before)) { names.remove(name); names.add(before.isEmpty() ? names.size() : names.indexOf(before), name); }
+            }
+        } else if ("moveProfile".equals(action)) {
+            if (!name.isEmpty() && !names.contains(name)) throw new WebException(404, "GROUP_NOT_FOUND", "Destination group no longer exists");
+            String id = required(input, "profileId"); boolean found = false;
+            for (JsonNode p : all) if (id.equals(p.path("id").asText())) { ((ObjectNode) p).put("group", name); found = true; break; }
+            if (!found) throw new WebException(404, "PROFILE_NOT_FOUND", "Configuration is no longer registered");
+        } else throw new WebException(400, "INVALID_REQUEST", "Unknown group operation");
+        ArrayNode groups = StateJson.array(); for (String value : names) groups.add(value);
+        registry.set("profiles", all); registry.set("groups", groups);
+        return groups;
     }
     static String releaseDirectory(ObjectNode input) throws IOException {
         Path path = Paths.get(required(input, "releaseDirectory"));

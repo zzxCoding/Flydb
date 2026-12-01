@@ -1,8 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { dirname, join, resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { describe, expect, it } from "vitest";
@@ -15,8 +14,7 @@ import { resolveLaunchCommand } from "../src/cliRunner.js";
  */
 
 const e2eCli = process.env["FLYDB_E2E_CLI"];
-const mcpDir = fileURLToPath(new URL("..", import.meta.url));
-const serverBundle = resolve(mcpDir, "dist/server.mjs");
+const serverBundle = resolve(dirname(e2eCli ?? "."), "../flydb-skills/mcp/dist/server.mjs");
 const describeE2e = e2eCli ? describe : describe.skip;
 
 async function connectClient(extraEnv: Record<string, string>): Promise<Client> {

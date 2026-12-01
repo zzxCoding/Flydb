@@ -1,5 +1,6 @@
 import { expect, it, vi } from 'vitest'
-import { useConfigDraft, type ConfigDocument } from './config-draft'
+import { EditorState } from '@codemirror/state'
+import { applyTextChanges, useConfigDraft, type ConfigDocument } from './config-draft'
 const original: ConfigDocument = { content: '# keep\r\nflydb.user=old\r\n', values: { 'flydb.user': 'old' }, revision: 'r1' }
 it('lazily opens the source and patches form edits into the existing document', async () => {
   const load = vi.fn().mockResolvedValue(original)
@@ -39,4 +40,14 @@ it('keeps source-only comments through form round trips and external-file rebasi
   await draft.switchMode('file')
   expect(convert).toHaveBeenLastCalledWith({ content: changed.content, values: {}, validate: false })
   expect(draft.content.value).toBe(changed.content)
+})
+
+it('preserves original line endings outside the edited ranges and uses the file style for pasted lines', () => {
+  const raw = '# heading\r\na=1\nb=2\r\n'
+  const state = EditorState.create({ doc: raw })
+  const changes = state.changes([
+    { from: state.doc.line(2).from, to: state.doc.line(2).to, insert: 'a=3\nc=4' },
+    { from: state.doc.line(3).to, insert: '0' },
+  ])
+  expect(applyTextChanges(raw, changes)).toBe('# heading\r\na=3\r\nc=4\nb=20\r\n')
 })

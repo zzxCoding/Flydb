@@ -4,7 +4,9 @@ Flydb 的 Agent Skills 集合，统一维护迁移操作与存量分析能力。
 
 本目录同时是一个合法的 [Agent Plugins 1.0.0](https://agent-plugins.org/specification) 插件包：根目录的 [`plugin.json`](plugin.json) 是插件清单，`skills/` 下是组件技能，[`mcp.json`](mcp.json) 声明 stdio MCP server（入口 [`mcp/dist/server.mjs`](mcp/dist/server.mjs)，需先在 `mcp/` 内构建）。支持该规范的宿主（ChatGPT、Codex、Cursor、Copilot、VS Code 等）可以直接以插件形式装载本目录。`plugin.json` 的 `version` 随 Flydb 发布版本同步维护，`name: flydb` 是规范层面永不重分配的包标识。
 
-MCP server 按 CLI 版本注册 Flydb 领域工具，0.3.9+ 增加只读发布前检查（写入工具默认不注册，`FLYDB_MCP_ENABLE_WRITES=true` 显式开启，永不暴露 `clean`）。工具清单、安全模型与宿主配置见 [MCP 工具参考](../docs/reference/mcp-tools.md)与[MCP 接入指南](../docs/getting-started/mcp-adapter.md)；npm 包 `flydb-mcp` 是独立分发入口，与插件内置运行时复用同一构建产物。
+本机 stdio MCP Adapter 按 CLI 版本注册领域工具，0.3.9+ 增加只读发布前检查。写入工具默认关闭，通过 `FLYDB_MCP_ENABLE_WRITES=true` 显式开启。npm 包 `flydb-mcp` 与插件使用同一构建产物。见 [MCP 工具参考](../docs/reference/mcp-tools.md)和[MCP 接入指南](../docs/getting-started/mcp-adapter.md)。
+
+使用共享执行机时，0.3.10+ 的 Agent 可直接连接 `flydb serve` 提供的 HTTP `/mcp`，按本人权限预演、提交或查看团队任务。见[在线服务版](../docs/getting-started/team-service.md)。
 
 ## Agent 首次接入
 

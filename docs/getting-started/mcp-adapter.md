@@ -2,6 +2,8 @@
 
 把 Flydb 挂进 Claude Code、Cursor、Codex 等支持 [MCP](https://modelcontextprotocol.io/) 的 Agent 宿主。工具清单、输入输出与安全模型以[MCP 工具参考](../reference/mcp-tools.md)为准。
 
+如需连接内网服务器上的在线发布环境，请使用[远程 MCP](team-service.md#远程-mcp)。以下步骤用于 stdio Adapter。
+
 ## 前置条件
 
 1. Node.js ≥ 20（仅 MCP 宿主侧需要；普通 CLI/starter 用户不需要）；
@@ -50,9 +52,9 @@ npx flydb-mcp        # 一次性启动（发布后可用；registry 名称以发
     "flydb": {
       "type": "stdio",
       "command": "node",
-      "args": ["/opt/flydb-cli-0.3.9/flydb-skills/mcp/dist/server.mjs"],
+      "args": ["/opt/flydb-cli-0.3.10/flydb-skills/mcp/dist/server.mjs"],
       "env": {
-        "FLYDB_CLI": "/opt/flydb-cli-0.3.9/bin/flydb",
+        "FLYDB_CLI": "/opt/flydb-cli-0.3.10/bin/flydb",
         "FLYDB_PASSWORD": "由宿主 secret 注入"
       }
     }
@@ -65,7 +67,7 @@ npx flydb-mcp        # 一次性启动（发布后可用；registry 名称以发
 ## 验证安装
 
 1. 宿主连接后执行 `flydb_version`：应返回 `structuredContent.version ≥ 0.3.0`；
-2. 查看 `tools/list`。0.3.9 发行包内置 Adapter 0.2.0，默认列出 6 个只读工具。更换发行包后重新连接 MCP 宿主以刷新清单。
+2. 查看 `tools/list`。0.3.10 发行包内置 Adapter 0.2.0，默认列出 6 个只读工具。更换发行包后重新连接 MCP 宿主以刷新清单。
 3. 传入项目绝对路径 `workingDirectory` 和环境文件绝对路径 `configPath`，调用 `flydb_preflight`。成功信封的 `validation` 为 `PASSED`，`plan` 给出脚本数、语句数和计划 ID。需要逐条 SQL 时读取 Adapter 所在机器的 `detailsFile`。该字段为空或客户端无法访问此路径时，调用 `flydb_plan_migrate` 获取明细。旧版组合只有原先 5 个只读工具，可依次使用 `flydb_validate` 和 `flydb_plan_migrate`。
 
 ## 开启写入工具（安装时知情决策）

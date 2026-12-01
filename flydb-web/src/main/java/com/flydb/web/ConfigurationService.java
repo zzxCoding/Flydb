@@ -20,7 +20,14 @@ final class ConfigurationService {
     }
     CliConfiguration load(ObjectNode profile, Map<String, String> overrides) {
         return new ConfigLoader().load(Paths.get(profile.path("configPath").asText()),
-                Paths.get(profile.path("workingDirectory").asText()), installation, environment, overrides);
+                Paths.get(profile.path("workingDirectory").asText()), installation, environment, withTeamOptions(profile, overrides));
+    }
+    private Map<String, String> withTeamOptions(ObjectNode profile, Map<String, String> overrides) {
+        if (!profile.has("teamOptions")) return overrides;
+        Map<String, String> combined = new LinkedHashMap<>();
+        profile.get("teamOptions").fields().forEachRemaining(entry -> combined.put(entry.getKey(), entry.getValue().asText()));
+        combined.putAll(overrides);
+        return combined;
     }
     synchronized ObjectNode createScript(ObjectNode profile, ObjectNode input) throws IOException {
         if (!document(profile).revision().equals(ProfileStore.required(input, "revision")))
@@ -39,7 +46,20 @@ final class ConfigurationService {
 
     private CliConfiguration loadForScripts(ObjectNode profile, Path working, Map<String, String> overrides) {
         return new ConfigLoader().loadForScripts(Paths.get(profile.path("configPath").asText()),
-                working, installation, environment, overrides).inDirectory(working);
+                working, installation, environment, withTeamOptions(profile, overrides)).inDirectory(working);
+    }
+    ObjectNode suggestScript(ObjectNode profile, Collection<String> paths, String description, String version, Path directory) {
+        Path working = Paths.get(profile.path("workingDirectory").asText());
+        CliConfiguration config = loadForScripts(profile, working, Collections.<String,String>emptyMap());
+        try {
+            MigrationScriptCreator.CreatedScript script = MigrationScriptCreator.suggest(config.discoveryConfiguration(), paths, description, version, directory);
+            return StateJson.object().put("path", script.path().toString().replace(java.io.File.separatorChar, '/')).put("version", script.version());
+        } catch (FlydbException e) {
+            throw new WebException(400, e.errorCode().code(), StateJson.redact(StateJson.MAPPER.valueToTree(e.detail()), config.sensitiveValues()).asText());
+        }
+    }
+    java.nio.charset.Charset scriptEncoding(ObjectNode profile) {
+        return loadForScripts(profile, Paths.get(profile.path("workingDirectory").asText()), Collections.<String, String>emptyMap()).encoding();
     }
 
     ObjectNode read(ObjectNode profile) throws IOException {
@@ -102,6 +122,7 @@ final class ConfigurationService {
     String binding(ObjectNode profile, CliConfiguration configuration) throws IOException {
         // Include exact effective secrets in an opaque digest, never in the returned snapshot.
         TreeMap<String, String> stable = new TreeMap<String, String>(configuration.values());
+        if (profile.has("teamOptions")) profile.path("teamOptions").fields().forEachRemaining(entry -> stable.put("@option:" + entry.getKey(), entry.getValue().asText()));
         stable.put("@working", profile.path("workingDirectory").asText());
         stable.put("@config", profile.path("configPath").asText());
         stable.put("@revision", document(profile).revision());

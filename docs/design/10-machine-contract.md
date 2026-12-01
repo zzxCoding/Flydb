@@ -53,6 +53,8 @@
 | `error.detail` | 字符串或 null | 动态详情，与文本模式同样过统一脱敏（密码与 URL 内嵌凭据替换为 `****`） |
 | `error.problems` | 数组 | 校验类失败（`FlydbValidationException`）逐条 `{code, detail}`；其余为空数组 |
 
+0.3.10 新增的 `remote` 命令沿用 v1 信封，增加 `remote` 字段承载服务响应，服务器任务状态与 CLI 命令状态分别保留。
+
 ### 3.1 各命令载荷（契约）
 
 | 命令 | 载荷字段 |

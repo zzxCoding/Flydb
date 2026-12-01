@@ -1,8 +1,8 @@
 import { execFileSync, spawnSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { dirname, join, resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
@@ -18,15 +18,9 @@ const enabled = process.env["FLYDB_E2E_WRITE"] === "1";
 const e2eCli = process.env["FLYDB_E2E_CLI"];
 const describeWrite = enabled && e2eCli ? describe : describe.skip;
 
-const mcpDir = fileURLToPath(new URL("..", import.meta.url));
-const serverBundle = join(mcpDir, "dist/server.mjs");
-const distRoot = join(e2eCli ?? ".", "..", "..");
-const containerName = "flydb-mcp-e2e-pg";
-const pgPassword = "flydb-e2e";
-
-function sh(command: string, options: Record<string, unknown> = {}): string {
-  return execFileSync("sh", ["-c", command], {encoding: "utf8", ...options}) as string;
-}
+const serverBundle = resolve(dirname(e2eCli ?? "."), "../flydb-skills/mcp/dist/server.mjs");
+let containerId: string;
+const pgPassword = randomBytes(24).toString("hex");
 
 function connectClient(extraEnv: Record<string, string>): Promise<Client> {
   const transport = new StdioClientTransport({
@@ -42,7 +36,8 @@ function projectSetup(name: string, migrations: Record<string, string>,
                       extraConfig: string[] = []): {
   workdir: string; configPath: string; port: string;
 } {
-  const port = sh(`docker port ${containerName} | head -1 | sed 's/.*://g'`).trim();
+  const address = execFileSync("docker", ["port", containerId, "5432/tcp"], {encoding: "utf8"}).trim();
+  const port = address.split(":").pop()!;
   const workdir = mkdtempSync(join(tmpdir(), `flydb-e2e-${name}-`));
   const migrationsDir = join(workdir, "db");
   mkdirSync(migrationsDir);
@@ -58,7 +53,7 @@ function projectSetup(name: string, migrations: Record<string, string>,
     ...extraConfig,
     "",
   ].join("\n"));
-  sh(`docker exec ${containerName} createdb -U postgres ${name}`);
+  execFileSync("docker", ["exec", containerId, "createdb", "-U", "postgres", name]);
   return {workdir, configPath, port};
 }
 
@@ -75,24 +70,25 @@ const V1 = {
   "U1__drop_init.sql": "DROP TABLE e2e_marker;\n",
 };
 
-beforeAll(() => {
-  sh(`docker rm -f ${containerName} 2>/dev/null || true`);
-  sh(`docker run -d --name ${containerName} -e POSTGRES_PASSWORD=${pgPassword} `
-      + "-p 127.0.0.1::5432 postgres:16-alpine");
-  for (let attempt = 0; attempt < 60; attempt++) {
-    const ready = spawnSync("docker", ["exec", containerName, "pg_isready", "-U", "postgres"],
-        {encoding: "utf8"});
-    if (ready.status === 0) return;
-    sh("sleep 1");
-  }
-  throw new Error("PostgreSQL 容器未就绪");
-}, 180_000);
-
-afterAll(() => {
-  sh(`docker rm -f ${containerName} 2>/dev/null || true`);
-});
-
 describeWrite("写入路径：默认态与开启态", () => {
+  beforeAll(async () => {
+    // Docker 返回本次测试独享的容器编号，并发运行和清理都只使用这个编号。
+    containerId = execFileSync("docker", ["run", "--rm", "-d", "-e", "POSTGRES_PASSWORD",
+      "-p", "127.0.0.1::5432", "postgres:16-alpine"],
+      {encoding: "utf8", env: {...process.env, POSTGRES_PASSWORD: pgPassword}}).trim();
+    for (let attempt = 0; attempt < 60; attempt++) {
+      const ready = spawnSync("docker", ["exec", containerId, "pg_isready", "-h", "127.0.0.1", "-U", "postgres"],
+          {encoding: "utf8"});
+      if (ready.status === 0) return;
+      await new Promise(resolve => setTimeout(resolve, 1000));
+    }
+    throw new Error("PostgreSQL 容器未就绪");
+  }, 180_000);
+
+  afterAll(() => {
+    if (containerId) execFileSync("docker", ["stop", containerId]);
+  });
+
   it("默认态：写入工具不在 tools/list，直接调用返回未知工具错误", async () => {
     const client = await connectClient({FLYDB_CLI: e2eCli});
     try {
@@ -169,8 +165,8 @@ describeWrite("写入路径：默认态与开启态", () => {
     });
     try {
       await callTool(client, "repair", setup, "flydb_migrate");
-      sh(`docker exec ${containerName} psql -U postgres -d mcp_repair -c `
-          + `\"UPDATE mcp_repair_history SET checksum = 999 WHERE version = '1'\"`);
+      execFileSync("docker", ["exec", containerId, "psql", "-U", "postgres", "-d", "mcp_repair",
+        "-c", "UPDATE mcp_repair_history SET checksum = 999 WHERE version = '1'"]);
       const broken = await callTool(client, "repair", setup, "flydb_validate") as {
         status?: string; error?: {code?: string}};
       expect(broken.status).toBe("error");

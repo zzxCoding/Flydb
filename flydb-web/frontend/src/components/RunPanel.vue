@@ -36,7 +36,9 @@ function report() {
     t('exportTitle'), `${t('reportZone')}: ${locale.value} · ${Intl.DateTimeFormat().resolvedOptions().timeZone}`,
     new Date().toLocaleString(locale.value), '',
     `${t('name')}: ${r.profileName ?? r.configPath ?? 'Flydb'}`,
-    `${t('target')}: ${r.target ?? '—'}`, `${t('execution')}: ${state(r.status)}`,
+    `${t('target')}: ${r.target ?? '—'}`,
+    ...(r.releaseDirectory ? [`${t('recordedReleaseDirectory')}: ${r.releaseDirectory}`] : []),
+    `${t('execution')}: ${state(r.status)}`,
     `${t('verification')}: ${state(verification.value)}`, `${t('elapsed')}: ${duration.value}`,
     unreadable.value ? t('unreadableRecord') : '',
     r.result?.error ? `${t('operationFailed')}: ${te('errors.' + r.result.error.code) ? t('errors.' + r.result.error.code) : r.result.error.code}` : '',
@@ -50,6 +52,7 @@ function download() { const blob = new Blob([report()], { type: 'text/plain;char
   <header class="dialog-header"><div><span class="eyebrow">{{ run.source ?? '—' }} · {{ command }}</span><h2>{{ run.profileName ?? run.configPath ?? 'Flydb' }}</h2></div><button class="icon-button" :aria-label="t('close')" @click="emit('close')"><Icon name="close" /></button></header>
   <div class="run-state"><Status :value="run.status" /><span class="elapsed">{{ t('elapsed') }} <strong>{{ duration }}</strong></span></div>
   <p class="target-line"><Icon name="database" /><code>{{ run.target ?? run.configPath ?? '—' }}</code></p>
+  <p v-if="run.releaseDirectory" class="target-line"><span>{{ t('recordedReleaseDirectory') }}</span><code>{{ run.releaseDirectory }}</code></p>
   <div v-if="run.status === 'RUNNING'" class="notice"><span class="activity-dot" /><div>{{ t('runningBody') }}</div></div>
   <section v-if="run.progress" class="progress-section"><div class="section-heading"><h3>{{ t('jdbcConfirmed') }}</h3><span class="mono">{{ run.progress.confirmed }} / {{ run.progress.total }}</span></div><div class="progress-track" role="progressbar" :aria-label="t('jdbcConfirmed')" :aria-valuenow="run.progress.confirmed" :aria-valuemin="0" :aria-valuemax="run.progress.total || 1"><span :style="{ width: `${run.progress.total ? run.progress.confirmed / run.progress.total * 100 : 0}%` }" /></div><code>{{ run.progress.script }}</code><p class="muted">{{ t('commitNote') }}</p></section>
   <p v-if="run.lastActivityAt" class="muted small">{{ t('lastActivity') }} · {{ new Date(run.lastActivityAt).toLocaleString(locale) }}</p>

@@ -3,12 +3,17 @@ import { computed, ref, watch } from 'vue'
 import { NModal } from 'naive-ui'
 import { useI18n } from 'vue-i18n'
 import { api, ApiError } from '../api'
-import type { Profile, Run } from '../types'
+import type { MigrationRunSummary, Profile, Run } from '../types'
 import Icon from './Icon.vue'
+import Status from './Status.vue'
 
-const props = defineProps<{ profiles: Profile[]; groups: string[]; runs: Run[]; selected: string; stateDirectory: string }>()
-const emit = defineEmits<{ choose: [id: string]; changed: [] }>()
-const { t } = useI18n()
+const props = defineProps<{ profiles: Profile[]; groups: string[]; runs: Run[]; selected: string; stateDirectory: string; organizeGroups?: (body: Record<string, string>) => Promise<void>; searchLabel?: string; online?: boolean; navigationLocked?: boolean; latestMigrations?: Record<string, MigrationRunSummary> }>()
+const emit = defineEmits<{ choose: [id: string]; changed: []; openMigration: [id: string] }>()
+const { t, locale } = useI18n()
+function migrationTime(run: MigrationRunSummary) {
+  const value = run.endedAt ?? run.startedAt
+  return value && Number.isFinite(Date.parse(value)) ? new Date(value).toLocaleString(locale.value, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—'
+}
 const query = ref(''), collapsed = ref<string[]>([]), busy = ref(false), error = ref('')
 const menu = ref<string>(), editing = ref<{ action: 'create' | 'rename' | 'delete'; name: string }>(), draft = ref('')
 const moving = ref<Profile>(), destination = ref('')
@@ -30,7 +35,7 @@ function edit(action: 'create' | 'rename' | 'delete', name = '') { menu.value = 
 async function organize(body: Record<string, string>) {
   if (busy.value) return false
   busy.value = true; error.value = ''
-  try { await api('/groups', body); emit('changed'); return true }
+  try { if (props.organizeGroups) await props.organizeGroups(body); else await api('/groups', body); emit('changed'); return true }
   catch (e) { error.value = e instanceof ApiError && e.code === 'GROUP_EXISTS' ? t('groupExists') : e instanceof ApiError && e.code === 'GROUP_NOT_FOUND' ? t('groupMissing') : String(e); return false }
   finally { busy.value = false; drag.value = undefined; over.value = undefined }
 }
@@ -68,10 +73,10 @@ async function moveProfile() { if (moving.value && await organize({ action: 'mov
 </script>
 
 <template>
-  <label class="search"><Icon name="search" /><input v-model="query" :aria-label="t('search')" :placeholder="t('search')" /></label>
-  <div class="group-tools"><button class="text-button" :disabled="busy" @click="edit('create')"><Icon name="plus" :size="14" />{{ t('addGroup') }}</button><small>{{ t('groupDragHint') }}</small></div>
+  <label class="search"><Icon name="search" /><input v-model="query" :aria-label="searchLabel || t('search')" :placeholder="searchLabel || t('search')" /></label>
+  <div class="group-tools"><button class="text-button" :disabled="busy" @click="edit('create')"><Icon name="plus" :size="14" />{{ t('addGroup') }}</button><small>{{ t(online ? 'accountGroups' : 'groupDragHint') }}</small></div>
   <p v-if="error && !editing && !moving" class="group-error" role="alert">{{ error }}</p>
-  <nav class="profile-list" :aria-label="t('configurations')" @dragend="drag = undefined; over = undefined">
+  <nav class="profile-list" :aria-label="t(online ? 'onlineEnvironments' : 'configurations')" @dragend="drag = undefined; over = undefined">
     <section v-for="section in sections" :key="section.name" :data-group="section.name" :class="{ 'group-drop-target': over === section.name }" @dragover="dragOver($event, section.name)" @dragleave="over = undefined" @drop.prevent.stop="drop(section.name)">
       <div class="group-heading">
         <button class="group-toggle" :draggable="!!section.name && !busy" :aria-expanded="!!query.trim() || !collapsed.includes(section.name)" @dragstart="startDrag($event, 'group', section.name)" @click="toggle(section.name)"><Icon name="chevron" :size="12" /><span>{{ section.name || t('ungrouped') }}</span><small>{{ section.profiles.length }}</small></button>
@@ -81,11 +86,16 @@ async function moveProfile() { if (moving.value && await organize({ action: 'mov
         <button @click="edit('rename', section.name)">{{ t('renameGroup') }}</button><button :disabled="names.indexOf(section.name) === 0" @click="shift(section.name, -1)">{{ t('moveUp') }}</button><button :disabled="names.indexOf(section.name) === names.length - 1" @click="shift(section.name, 1)">{{ t('moveDown') }}</button><button @click="edit('delete', section.name)">{{ t('deleteGroup') }}</button>
       </div>
       <div v-show="!!query.trim() || !collapsed.includes(section.name)">
-        <div v-for="p in section.profiles" :key="p.id" class="group-profile" :draggable="!busy" @dragstart.stop="startDrag($event, 'profile', p.id)">
-          <button class="profile-row" :aria-current="selected === p.id ? 'page' : undefined" @click="emit('choose', p.id)"><span class="db-glyph"><Icon name="database" :size="17" /></span><span class="profile-title">{{ p.name }}<small>{{ p.environment || p.configPath.split(/[\\/]/).slice(-2).join('/') }}</small></span><span v-if="runs.some(r => r.status === 'RUNNING' && (r.profileId === p.id || r.configPath === p.configPath))" class="activity-dot" /></button>
-          <button class="icon-button profile-move" :aria-label="t('moveProfileGroup', { name: p.name })" :disabled="busy" @click="moving = p; destination = p.group || ''; error = ''"><Icon name="folder" :size="14" /></button>
+        <div v-for="p in section.profiles" :key="p.id" class="group-profile" :class="{ 'with-migration': !!latestMigrations?.[p.id] }" :draggable="!busy" @dragstart.stop="startDrag($event, 'profile', p.id)">
+          <button class="profile-row" :disabled="navigationLocked" :aria-current="selected === p.id ? 'page' : undefined" @click="emit('choose', p.id)"><span class="db-glyph"><Icon name="database" :size="17" /></span><span class="profile-title">{{ p.name }}<small>{{ p.environment || p.configPath.split(/[\\/]/).slice(-2).join('/') }}</small></span><span v-if="runs.some(r => r.status === 'RUNNING' && (r.profileId === p.id || r.configPath === p.configPath))" class="activity-dot" /></button>
+          <template v-for="run in [latestMigrations?.[p.id]]" :key="run?.id">
+            <button v-if="run" type="button" class="profile-migration" :aria-label="t('openLatestMigration', { name: p.name, status: t('states.' + run.status), time: migrationTime(run) })" @click="emit('openMigration', run.id)">
+              <span>{{ t('latestMigration') }}</span><Status :value="run.status" /><span>{{ migrationTime(run) }}</span><Icon name="chevron" :size="12" />
+            </button>
+          </template>
+          <button class="icon-button profile-move" :aria-label="t(online ? 'moveEnvironmentGroup' : 'moveProfileGroup', { name: p.name })" :disabled="busy" @click="moving = p; destination = p.group || ''; error = ''"><Icon name="folder" :size="14" /></button>
         </div>
-        <p v-if="!section.profiles.length" class="group-empty">{{ t('emptyGroup') }}</p>
+        <p v-if="!section.profiles.length" class="group-empty">{{ t(online ? 'emptyEnvironmentGroup' : 'emptyGroup') }}</p>
       </div>
     </section>
     <div v-if="query && !sections.length" class="empty-small"><p>{{ t('noMatch') }}</p><button class="text-button" @click="query = ''">{{ t('clearSearch') }}</button></div>
@@ -98,5 +108,5 @@ async function moveProfile() { if (moving.value && await organize({ action: 'mov
     <p v-if="error" class="group-error" role="alert">{{ error }}</p>
     <footer class="dialog-actions"><button type="button" class="button" :disabled="busy" @click="editing = undefined">{{ t('cancel') }}</button><button class="button primary" :disabled="busy || (editing?.action !== 'delete' && !draft.trim())">{{ t(editing?.action === 'delete' ? 'deleteGroup' : 'saveGroup') }}</button></footer>
   </form></div></NModal>
-  <NModal :show="!!moving" :mask-closable="!busy" @update:show="value => { if (!value && !busy) moving = undefined }"><div class="dialog-surface"><form @submit.prevent="moveProfile"><h2>{{ t('moveProfileGroup', { name: moving?.name }) }}</h2><label class="field"><span>{{ t('group') }}</span><select v-model="destination" :disabled="busy"><option value="">{{ t('ungrouped') }}</option><option v-for="name in names" :key="name" :value="name">{{ name }}</option></select></label><p v-if="error" class="group-error" role="alert">{{ error }}</p><footer class="dialog-actions"><button type="button" class="button" :disabled="busy" @click="moving = undefined">{{ t('cancel') }}</button><button class="button primary" :disabled="busy">{{ t('saveGroup') }}</button></footer></form></div></NModal>
+  <NModal :show="!!moving" :mask-closable="!busy" @update:show="value => { if (!value && !busy) moving = undefined }"><div class="dialog-surface"><form @submit.prevent="moveProfile"><h2>{{ t(online ? 'moveEnvironmentGroup' : 'moveProfileGroup', { name: moving?.name }) }}</h2><label class="field"><span>{{ t('group') }}</span><select v-model="destination" :disabled="busy"><option value="">{{ t('ungrouped') }}</option><option v-for="name in names" :key="name" :value="name">{{ name }}</option></select></label><p v-if="error" class="group-error" role="alert">{{ error }}</p><footer class="dialog-actions"><button type="button" class="button" :disabled="busy" @click="moving = undefined">{{ t('cancel') }}</button><button class="button primary" :disabled="busy">{{ t('saveGroup') }}</button></footer></form></div></NModal>
 </template>

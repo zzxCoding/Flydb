@@ -61,33 +61,11 @@ public final class SqlMigrationResolver implements MigrationResolver {
 
     @Override
     public List<ResolvedMigration> resolveMigrations(ResolverContext context) {
-        List<ResolvedMigration> all = new ArrayList<ResolvedMigration>();
-        Map<MigrationVersion, String> seenVersions =
-                new HashMap<MigrationVersion, String>();
-        Map<MigrationVersion, String> seenUndoVersions =
-                new HashMap<MigrationVersion, String>();
-        ScriptRules rules = new ScriptRules(context);
-
+        Discovery discovery = new Discovery(context);
         for (String location : context.locations()) {
-            List<ScriptFile> scripts = scanLocation(location, context);
-            for (ScriptFile script : scripts) {
-                ResolvedMigration resolved = rules.resolve(script);
-                if (resolved == null) continue;
-                // 重复版本检测
-                MigrationVersion version = resolved.version();
-                if (version != null) {
-                    Map<MigrationVersion, String> seen = resolved.type() == MigrationType.UNDO_SQL
-                            ? seenUndoVersions : seenVersions;
-                    String existing = seen.get(version);
-                    if (existing != null) {
-                        throw new FlydbException(ErrorCode.DUPLICATE_VERSION,
-                                "版本 " + version + " 冲突: " + existing + " 与 " + resolved.script());
-                    }
-                    seen.put(version, resolved.script());
-                }
-                all.add(resolved);
-            }
+            for (ScriptFile script : scanLocation(location, context)) discovery.add(script);
         }
+        List<ResolvedMigration> all = discovery.all;
 
         // 排序：版本化升序 → 可重复按描述升序
         final MigrationOrder migrationOrder = context.migrationOrder();
@@ -123,6 +101,36 @@ public final class SqlMigrationResolver implements MigrationResolver {
     /** 在创建文件之前，以与实际扫描完全一致的规则核对相对路径。 */
     public ResolvedMigration describeCandidate(ResolverContext context, String relativePath) {
         return new ScriptRules(context).resolve(new ScriptFile(fileName(relativePath), relativePath, new byte[0]));
+    }
+
+    /** 批量解析版本包中的相对文件名，用于命名建议。仅有名称的描述不能用于执行或校验 checksum。 */
+    public List<ResolvedMigration> describeCandidates(ResolverContext context, Iterable<String> paths) {
+        Discovery discovery = new Discovery(context);
+        for (String path : paths) {
+            if (path.endsWith(context.sqlMigrationSuffix()))
+                discovery.add(new ScriptFile(fileName(path), path, new byte[0]));
+        }
+        return Collections.unmodifiableList(discovery.all);
+    }
+
+    private static final class Discovery {
+        final ScriptRules rules;
+        final List<ResolvedMigration> all = new ArrayList<>();
+        final Map<MigrationVersion, String> versions = new HashMap<>(), undoVersions = new HashMap<>();
+        Discovery(ResolverContext context) { rules = new ScriptRules(context); }
+
+        void add(ScriptFile script) {
+            ResolvedMigration resolved = rules.resolve(script);
+            if (resolved == null) return;
+            MigrationVersion version = resolved.version();
+            if (version != null) {
+                Map<MigrationVersion, String> seen = resolved.type() == MigrationType.UNDO_SQL ? undoVersions : versions;
+                String previous = seen.put(version, resolved.script());
+                if (previous != null) throw new FlydbException(ErrorCode.DUPLICATE_VERSION,
+                        "版本 " + version + " 冲突: " + previous + " 与 " + resolved.script());
+            }
+            all.add(resolved);
+        }
     }
 
     private static final class ScriptRules {

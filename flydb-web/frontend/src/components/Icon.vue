@@ -1,6 +1,11 @@
 <script setup lang="ts">
 defineProps<{ name: string; size?: number }>()
 const paths: Record<string, string> = {
+  user: 'M16 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0ZM4 21v-2a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v2',
+  logout: 'M10 4H5v16h5m3-12 4 4-4 4m-4-4h11',
+  key: 'M14 3a6 6 0 0 0-5.4 8.6L3 17.2V21h4v-2h2v-2h2l2.3-2.3A6 6 0 1 0 14 3Zm2 4h.01',
+  upload: 'M12 16V3m-5 5 5-5 5 5M4 16v5h16v-5',
+  plug: 'm8 3 0 5m8-5v5M5 8h14v2a7 7 0 0 1-7 7v4m-7-11a7 7 0 0 0 7 7',
   plus: 'M12 5v14M5 12h14', search: 'm21 21-5-5M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0',
   database: 'M20 6c0 2.2-3.6 4-8 4S4 8.2 4 6s3.6-4 8-4 8 1.8 8 4ZM4 6v12c0 2.2 3.6 4 8 4s8-1.8 8-4V6M4 12c0 2.2 3.6 4 8 4s8-1.8 8-4',
   folder: 'M3 5h7l2 3h9v12H3ZM3 5v15', file: 'M14 2H4v20h16V8ZM14 2v6h6M8 13h8M8 17h5',

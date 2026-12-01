@@ -148,6 +148,17 @@ class SqlMigrationResolverTest {
     class DuplicateVersion {
 
         @Test
+        void namingSuggestionsUseTheSameDuplicateAndUndoRules(@TempDir Path tempDir) {
+            SqlMigrationResolver resolver = new SqlMigrationResolver();
+            assertThat(resolver.describeCandidates(dirContext(tempDir),
+                    java.util.Arrays.asList("V1__a.sql","U1__a.sql","readme.md"))).hasSize(2);
+            assertThatThrownBy(() -> resolver.describeCandidates(dirContext(tempDir),
+                    java.util.Arrays.asList("V1__a.sql","V1.0__b.sql")))
+                    .isInstanceOf(FlydbException.class)
+                    .satisfies(error -> assertThat(((FlydbException) error).errorCode()).isEqualTo(ErrorCode.DUPLICATE_VERSION));
+        }
+
+        @Test
         @DisplayName("两个脚本同版本号 → FLYDB-2002")
         void duplicateVersionErrors(@TempDir Path tempDir) throws IOException {
             writeFile(tempDir, "V1__a.sql", "a");

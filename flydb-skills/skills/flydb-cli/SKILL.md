@@ -1,7 +1,7 @@
 ---
 name: flydb-cli
 description: >-
-  使用和排查 Flydb CLI 与本机工作台。适用于 flydb new 创建迁移脚本、复制环境与解释 flydb.conf 配置、通过 CLI 或 MCP 做发布前检查，以及迁移执行、失败恢复和 JDBC 驱动接入。
+  使用和排查 Flydb CLI、本机工作台与在线服务版。适用于 flydb new 创建迁移脚本、复制环境与解释 flydb.conf 配置、通过 flydb remote 或远程 MCP 预演和跟踪服务器发布任务，以及迁移执行、失败恢复和 JDBC 驱动接入。
 compatibility: Flydb CLI 0.3.x；本机 Web 工作台需要 0.3.5 或更高版本。Java 8 或更高版本；需要 Flydb CLI 发行包或源码仓库，以及目标数据库的 JDBC 驱动。
 ---
 
@@ -14,6 +14,7 @@ compatibility: Flydb CLI 0.3.x；本机 Web 工作台需要 0.3.5 或更高版�
 1. 先确认用户要求使用的是 Flydb CLI，并区分 Flydb 源码仓库、已构建发行包和外部迁移脚本仓库。迁移脚本位于 Flyway 或其他项目中，不代表要改用那个项目的迁移工具；不要只凭目录名猜测执行入口。
 2. 定位与目标 CLI 版本匹配的文档。源码仓库应能看到 `flydb-core/`、`flydb-cli/` 和 `docs/`；发行包优先使用包内 `docs/`。先读 [`docs/reference/commands.md`](../../../docs/reference/commands.md)，确认全局选项、命令语义、锁范围和 `--dry-run` 支持范围。
 3. 根据任务读取：
+   - 在线创建或复制配置、流水线用 `flydb remote` 操作服务器、远程 MCP 或服务器制品发布：先看[在线服务版](../../../docs/getting-started/team-service.md)，用 catalog 选环境和制品，preview 核对目标与计划，确认后用任务编号跟踪。
    - 本机 GUI、多配置管理或图形化查看进度：[`docs/getting-started/web.md`](../../../docs/getting-started/web.md)；直接调用本机接口时再读 [`web-api.md`](../../../docs/reference/web-api.md)
    - 配置或环境变量：[`docs/reference/configuration.md`](../../../docs/reference/configuration.md)
    - 错误或退出码：[`docs/reference/errors.md`](../../../docs/reference/errors.md)

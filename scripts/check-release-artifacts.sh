@@ -36,10 +36,18 @@ require_artifact '*.jar' '发布 JAR'
 require_artifact '*-sources.jar' 'sources JAR'
 require_artifact '*-javadoc.jar' 'javadoc JAR'
 
-if ! find "$zip_dir" -maxdepth 1 -type f -name 'flydb-cli-*.zip' -print -quit 2>/dev/null | grep -q .; then
-    echo "缺少 CLI 发行 ZIP: $zip_dir/flydb-cli-*.zip" >&2
-    exit 1
-fi
+for archive in "$zip_dir"/flydb-cli-*.zip; do
+    if [ ! -f "$archive" ]; then
+        echo "缺少 CLI 发行 ZIP: $zip_dir/flydb-cli-*.zip" >&2
+        exit 1
+    fi
+    # 从实际 ZIP 校验离线入口，避免把源码目录中的构建结果误当成已随包交付。
+    root=$(basename "$archive" .zip)
+    if ! unzip -tqq "$archive" "$root/flydb-skills/mcp/dist/server.mjs"; then
+        echo "CLI 发行包缺少可用的 MCP 入口: $archive" >&2
+        exit 1
+    fi
+done
 
 if [ "$signatures" = true ]; then
     for artifact in $(find "$staging_dir" -type f \( -name '*.jar' -o -name '*.zip' \) | sort); do

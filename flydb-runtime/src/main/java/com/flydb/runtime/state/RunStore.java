@@ -34,7 +34,11 @@ public final class RunStore {
                 : Paths.get(custom).toAbsolutePath().normalize();
     }
     public Writer start(ObjectNode metadata, String... secrets) throws IOException {
-        return new Writer(metadata, secrets);
+        return startIdentified(String.format(Locale.ROOT, "%013d-", System.currentTimeMillis()) + UUID.randomUUID(), metadata, secrets);
+    }
+    /** 共享发布可为同一次预演固定任务编号，目录原子创建保证最多提交一次。 */
+    public Writer startIdentified(String id, ObjectNode metadata, String... secrets) throws IOException {
+        return new Writer(id, path(id), metadata, secrets);
     }
     public ObjectNode read(String id) throws IOException {
         Path run = path(id);
@@ -61,6 +65,13 @@ public final class RunStore {
         return list(limit, true);
     }
     private List<ObjectNode> list(int limit, boolean compact) throws IOException {
+        return list(limit, compact, run -> true);
+    }
+    /** 按环境筛选后再分页，其他环境的活动不会挤掉当前环境的历史记录。 */
+    public List<ObjectNode> listSummaries(int limit, java.util.function.Predicate<ObjectNode> matches) throws IOException {
+        return list(limit, true, matches);
+    }
+    private List<ObjectNode> list(int limit, boolean compact, java.util.function.Predicate<ObjectNode> matches) throws IOException {
         List<Path> paths = new ArrayList<Path>();
         try (DirectoryStream<Path> stream = Files.newDirectoryStream(directory)) {
             for (Path path : stream) if (Files.isDirectory(path) && Files.exists(path.resolve("summary.json"))) paths.add(path);
@@ -69,16 +80,19 @@ public final class RunStore {
         List<ObjectNode> result = new ArrayList<ObjectNode>();
         for (Path path : paths) {
             if (result.size() >= limit) break;
-            try { result.add(compact ? readSummary(path.getFileName().toString()) : read(path.getFileName().toString())); }
+            try {
+                ObjectNode row = compact ? readSummary(path.getFileName().toString()) : read(path.getFileName().toString());
+                if (matches.test(row)) result.add(row);
+            }
             catch (IOException e) {
                 ObjectNode damaged = StateJson.object().put("id", path.getFileName().toString())
                         .put("status", "UNKNOWN").put("recovery", "UNREADABLE_RECORD");
-                result.add(damaged);
+                if (matches.test(damaged)) result.add(damaged);
             }
         }
         return result;
     }
-    private synchronized ObjectNode readSummary(String id) throws IOException {
+    public synchronized ObjectNode readSummary(String id) throws IOException {
         Path run = path(id), file = run.resolve("summary.json");
         BasicFileAttributes attributes = Files.readAttributes(file, BasicFileAttributes.class);
         SummaryCache cached = summaries.get(id);
@@ -144,8 +158,8 @@ public final class RunStore {
     }
 
     public final class Writer implements AutoCloseable, ExecutionObserver {
-        private final String id = String.format(Locale.ROOT, "%013d-", System.currentTimeMillis()) + UUID.randomUUID();
-        private final Path run = directory.resolve(id);
+        private final String id;
+        private final Path run;
         private final ObjectNode summary;
         private final String[] secrets;
         private FileChannel lockChannel;
@@ -156,7 +170,8 @@ public final class RunStore {
         private boolean closed;
         private IOException recordingError;
 
-        private Writer(ObjectNode metadata, String[] secrets) throws IOException {
+        private Writer(String id, Path run, ObjectNode metadata, String[] secrets) throws IOException {
+            this.id = id; this.run = run;
             this.secrets = secrets.clone();
             Files.createDirectory(run); StateJson.restrict(run, true);
             try {

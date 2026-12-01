@@ -26,12 +26,29 @@ public final class ConfigurationDocument {
         for (Block block : blocks) if (block.key != null) values.put(block.key, block.value);
     }
 
-    public static ConfigurationDocument read(Path file) throws IOException {
-        Path real = file.toRealPath();
-        if (!Files.isRegularFile(real) || Files.size(real) > 2 * 1024 * 1024) {
-            throw new IOException("Configuration must be a regular file smaller than 2 MiB");
+    /** 原文编辑独立于 Properties 解析，允许修正已经存在的语法错误。 */
+    public static final class Source {
+        private final Path file;
+        private final byte[] bytes;
+        private Source(Path file, byte[] bytes) { this.file = file; this.bytes = bytes; }
+        public String content() throws IOException {
+            return StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes)).toString();
         }
-        return new ConfigurationDocument(real, Files.readAllBytes(real));
+        public String revision() { return digest(bytes); }
+        public ConfigurationDocument replace(String content, String expected) throws IOException {
+            parse(content);
+            return write(file, null, content, expected);
+        }
+    }
+    public static Source readSource(Path file) throws IOException {
+        Path real = file.toRealPath();
+        if (!Files.isRegularFile(real) || Files.size(real) > 2 * 1024 * 1024)
+            throw new IOException("Configuration must be a regular file smaller than 2 MiB");
+        return new Source(real, Files.readAllBytes(real));
+    }
+    public static ConfigurationDocument read(Path file) throws IOException {
+        Source raw = readSource(file);
+        return new ConfigurationDocument(raw.file, raw.bytes);
     }
     public String revision() { return revision; }
     public String content() { return text; }
@@ -46,19 +63,19 @@ public final class ConfigurationDocument {
     }
 
     public synchronized ConfigurationDocument save(Map<String, String> edits, String expected) throws IOException {
-        return write(edits, null, expected);
+        return write(file, edits, null, expected);
     }
     public synchronized ConfigurationDocument saveContent(String content, String expected) throws IOException {
         parse(content);
-        return write(null, content, expected);
+        return write(file, null, content, expected);
     }
-    private ConfigurationDocument write(Map<String, String> edits, String content, String expected) throws IOException {
+    private static ConfigurationDocument write(Path file, Map<String, String> edits, String content, String expected) throws IOException {
         Path lockFile = file.resolveSibling("." + file.getFileName() + ".flydb.lock");
         try (FileChannel channel = FileChannel.open(lockFile, StandardOpenOption.CREATE, StandardOpenOption.WRITE);
              FileLock lock = channel.lock()) {
-            ConfigurationDocument current = read(file);
-            if (!current.revision.equals(expected)) throw new Conflict();
-            String updated = content == null ? current.edit(edits) : content;
+            Source current = readSource(file);
+            if (!current.revision().equals(expected)) throw new Conflict();
+            String updated = content == null ? new ConfigurationDocument(file, current.bytes).edit(edits) : content;
             // Validate syntax before replacing; the loader validates Flydb keys independently.
             split(updated);
             Path temporary = Files.createTempFile(file.getParent(), ".flydb-save-", ".tmp");
@@ -66,7 +83,7 @@ public final class ConfigurationDocument {
                 Files.write(temporary, updated.getBytes(StandardCharsets.UTF_8));
                 try { Files.setPosixFilePermissions(temporary, Files.getPosixFilePermissions(file)); }
                 catch (UnsupportedOperationException ignored) { }
-                if (!read(file).revision.equals(expected)) throw new Conflict();
+                if (!readSource(file).revision().equals(expected)) throw new Conflict();
                 try { Files.move(temporary, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING); }
                 catch (AtomicMoveNotSupportedException e) {
                     throw new IOException("Filesystem does not support atomic configuration saves", e);

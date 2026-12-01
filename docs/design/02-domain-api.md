@@ -204,6 +204,8 @@ public interface JavaMigration {
 
 第三方可通过 `META-INF/services/com.flydb.core.resolver.MigrationResolver` 注册额外 Resolver（例如从远端配置中心拉脚本），core 汇总去重后统一排序。
 
+在线工作台生成文件名时，`SqlMigrationResolver.describeCandidates` 对制品内的相对路径复用发现过滤、版本解析和重复检查。此接口只描述名称，返回的 checksum 不用于计划、校验或执行。正式发布仍按完整制品内容发现迁移。
+
 ## 6. `MigrationInfo` 与状态推导真值表
 
 ```java

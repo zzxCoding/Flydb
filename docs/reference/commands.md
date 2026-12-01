@@ -46,6 +46,8 @@ flydb [全局选项] <命令> [命令选项]
 
 ## 命令
 
+0.3.10+ 可用 `flydb serve --catalog team.json [--port 8822] [--state-dir DIR]` 启动在线服务版 Web 和远程 MCP。此命令持续运行，参数与部署要求见[在线服务版](../getting-started/team-service.md)。
+
 | 命令 | 动作 | 持有迁移锁 |
 |---|---|---:|
 | `migrate` | 校验并执行待迁移脚本 | 是 |
@@ -60,6 +62,23 @@ flydb [全局选项] <命令> [命令选项]
 | `init` | 生成 `flydb.conf`、迁移目录和驱动说明 | 否 |
 | `version` | 输出 Flydb 版本 | 否 |
 | `web` | 启动可选本机图形工作台，管理配置与迁移 | 启动时不连接数据库；具体操作沿用对应命令 |
+
+### 在线服务命令行
+
+`flydb [--json] remote [--server 根地址] [--scope 项目/环境] <操作>` 使用在线服务版。两个选项分别可由 `FLYDB_SERVER_URL`、`FLYDB_REMOTE_SCOPE` 提供。访问凭据由 `FLYDB_TEAM_TOKEN` 注入。跨机器使用 HTTPS；服务器本机可用 HTTP 回环地址。
+
+| 操作 | 用途 |
+|---|---|
+| `catalog`、`settings`、`tasks` | 查看可访问的环境与版本、当前环境配置、最近任务 |
+| `create-environment [--from 来源项目/环境/配置名] [--follow-source] [--access-from 环境] [--jdbc-url 地址] [--database-user 用户] [--password-env 变量名]` | 为目标 `--scope` 新建环境，从空白开始需 JDBC 地址，已有项目需选择权限来源 |
+| `draft`、`upload 包.zip [--revision 修订号]` | 读取草稿，上传或按修订替换 ZIP |
+| `publish 版本 --revision 修订号` | 发布指定草稿 |
+| `remove-release 版本 --confirm` | 从当前环境移除整份版本，保留已有任务和核验记录。需要环境管理权限 |
+| `validate 版本`、`preview 版本` | 校验、预演并返回服务器结果；较长预演会继续查询原任务 |
+| `apply 预演引用 --confirm` | 同一账号提交已核对的预演，返回任务编号 |
+| `task 编号`、`wait 编号 [--timeout 秒]` | 查询一次或等待任务终态；等待时限默认 600 秒 |
+
+`catalog`、`apply`、`task`、`wait` 按账号或任务引用工作。其他命令需指定环境。服务器负责 JDBC 连接、脚本解释与核验，CI 可按[完整发版示例](../getting-started/team-service.md#用-cli-从执行机或-ci-发布)接入。
 
 ### 本机图形工作台
 

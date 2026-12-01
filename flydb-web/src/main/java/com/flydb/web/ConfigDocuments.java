@@ -2,6 +2,7 @@ package com.flydb.web;
 
 import java.io.IOException;
 import java.util.*;
+import java.nio.file.Path;
 import java.nio.file.Paths;
 import com.flydb.runtime.init.InitScaffolder;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -41,6 +42,34 @@ final class ConfigDocuments {
             result.put(entry.getKey(), entry.getValue().isNull() ? null : entry.getValue().asText());
         });
         return result;
+    }
+    /** 两个工作台共用复制与导入规则，跨目录移动配置时保留原有引用。 */
+    static ConfigurationDocument copy(ConfigurationDocument original, Path source, Path target,
+            Map<String, String> edits, boolean inherit) throws IOException {
+        String base = original.values().get("flydb.config-import");
+        if (inherit) {
+            if (edits.containsKey("flydb.config-import") || edits.containsValue(null))
+                throw new WebException(400, "INVALID_REQUEST", "Inherited fields can be overridden. Use an independent copy to remove fields.");
+            Path parent = target.getParent().toRealPath();
+            String reference = parent.getRoot().equals(source.getRoot())
+                    ? parent.relativize(source).toString() : source.toString();
+            edits.put("flydb.config-import", reference);
+        } else if (base != null && !edits.containsKey("flydb.config-import") && !Paths.get(base).isAbsolute()
+                && !source.getParent().equals(target.getParent())) {
+            edits.put("flydb.config-import", source.getParent().resolve(base).normalize().toString());
+        }
+        // 独立副本切换凭据来源时，需要移除源文件中的另一种凭据。
+        if (!inherit && edits.get("flydb.password.file") != null && !edits.get("flydb.password.file").isEmpty()
+                && !edits.containsKey("flydb.password")) {
+            edits.put("flydb.password", null);
+        } else if (!inherit && edits.get("flydb.password") != null && !edits.get("flydb.password").isEmpty()
+                && !edits.containsKey("flydb.password.file")) {
+            edits.put("flydb.password.file", null);
+        }
+        ConfigurationDocument template = inherit ? ConfigurationDocument.parse("") : original;
+        ConfigurationDocument copy = edits.isEmpty() ? template : template.withEdits(edits);
+        if (!edits.isEmpty()) com.flydb.runtime.config.ConfigLoader.validateDocumentValues(copy.values(), target);
+        return copy;
     }
     static ObjectNode response(ConfigurationDocument document) {
         ObjectNode result = StateJson.object().put("content", document.content()).put("revision", document.revision());

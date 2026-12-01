@@ -23,6 +23,49 @@ class WebServerTest {
     }
     @AfterEach void stop() { server.close(); }
 
+    @Test void latestMigrationIsScopedToEachProfileAndNotToTheHistoryWindow() throws Exception {
+        bootstrap();
+        ObjectNode a = importConfig();
+        Path other = temporary.resolve("other.conf");
+        Files.write(other, Collections.singletonList("flydb.url=jdbc:h2:mem:fixture"), StandardCharsets.UTF_8);
+        ObjectNode input = StateJson.object().put("mode", "import").put("configPath", other.toString())
+                .put("workingDirectory", temporary.toString());
+        JsonNode b = request("POST", "/api/profiles", input.toString(), null).body.get(0);
+        String aId = a.path("id").asText(), bId = b.path("id").asText();
+        String bPath = b.path("configPath").asText();
+        com.flydb.runtime.state.RunStore store = new com.flydb.runtime.state.RunStore(temporary.resolve("state"));
+        String migrated = fixtureRun(store, 1, StateJson.object().put("command", "migrate").put("profileId", aId)
+                .put("releaseDirectory", "/tmp/release-41"), "SUCCEEDED");
+        for (int i = 2; i <= 201; i++)
+            fixtureRun(store, i, StateJson.object().put("command", "inspect").put("profileId", aId), "SUCCEEDED");
+        String failed = fixtureRun(store, 202, StateJson.object().put("command", "migrate")
+                .put("configPath", bPath), "FAILED");
+        fixtureRun(store, 203, StateJson.object().put("command", "migrate").put("profileId", "removed-profile")
+                .put("configPath", bPath), "SUCCEEDED");
+        JsonNode response = request("GET", "/api/bootstrap?compact=true", null, null).body;
+        assertThat(response.path("runs").size()).isEqualTo(200);
+        assertThat(response.path("runs").toString()).doesNotContain(migrated);
+        JsonNode latest = response.path("latestMigrations");
+        assertThat(latest.path(aId).path("id").asText()).isEqualTo(migrated);
+        assertThat(latest.path(aId).has("result")).isFalse();
+        assertThat(latest.path(bId).path("id").asText()).isEqualTo(failed);
+        assertThat(latest.path(bId).path("status").asText()).isEqualTo("FAILED");
+        assertThat(request("GET", "/api/runs/" + migrated, null, null).body.path("releaseDirectory").asText())
+                .isEqualTo("/tmp/release-41");
+        String interrupted = fixtureRun(store, 204, StateJson.object().put("command", "migrate").put("profileId", bId), null);
+        latest = request("GET", "/api/bootstrap?compact=true", null, null).body.path("latestMigrations");
+        assertThat(latest.path(bId).path("id").asText()).isEqualTo(interrupted);
+        assertThat(latest.path(bId).path("status").asText()).isEqualTo("UNKNOWN");
+    }
+
+    private String fixtureRun(com.flydb.runtime.state.RunStore store, int order, ObjectNode metadata, String status) throws IOException {
+        String id = String.format(Locale.ROOT, "%013d-00000000-0000-0000-0000-000000000000", order);
+        try (com.flydb.runtime.state.RunStore.Writer writer = store.startIdentified(id, metadata)) {
+            if (status != null) writer.finish(status, StateJson.object().put("example", true), "NOT_RUN");
+        }
+        return id;
+    }
+
     @Test void catalogShowsRuntimeDefaultsAndTheFileThatSuppliedInheritedValues() throws Exception {
         bootstrap();
         String profile = "/api/profiles/" + importConfig().path("id").asText();
@@ -89,6 +132,13 @@ class WebServerTest {
         Reply accepted = request("POST", profile + "/actions", action.toString(), null);
         assertThat(accepted.status).isEqualTo(200);
         assertThat(accepted.body.path("releaseDirectory").asText()).isEqualTo(temporary.toRealPath().toString());
+        // 预演异步写运行记录，等任务结束再释放本测试的临时状态目录。
+        JsonNode result = accepted.body;
+        for (int attempt = 0; attempt < 100 && "RUNNING".equals(result.path("status").asText()); attempt++) {
+            Thread.sleep(20);
+            result = request("GET", "/api/runs/" + accepted.body.path("id").asText(), null, null).body;
+        }
+        assertThat(result.path("status").asText()).isNotEqualTo("RUNNING");
         assertThat(request("GET", profile + "/config", null, null).body.path("revision").asText()).isEqualTo(revision);
     }
 

@@ -35,5 +35,5 @@ function download() {
   <p v-else class="empty-small">{{ t(run.detailsOmitted ? 'loadingRun' : 'noPending') }}</p>
   <details class="plan-digest"><summary>{{ t('planId') }}</summary><code>{{ run.result?.plan?.id }}</code></details>
   <p class="muted small">{{ t('previewLimit') }}</p>
-  <footer class="dialog-actions"><button class="button" @click="emit('close')">{{ t('cancel') }}</button><button class="button primary" :disabled="busy || !scripts.length || !run.result?.planId" @click="emit('execute')"><Icon name="play" />{{ t(run.command === 'undo-plan' ? 'confirmUndo' : 'confirmMigrate') }}</button></footer>
+  <footer class="dialog-actions"><slot name="actions"><button class="button" @click="emit('close')">{{ t('cancel') }}</button><button class="button primary" :disabled="busy || !scripts.length || !run.result?.planId" @click="emit('execute')"><Icon name="play" />{{ t(run.command === 'undo-plan' ? 'confirmUndo' : 'confirmMigrate') }}</button></slot></footer>
 </article></template>

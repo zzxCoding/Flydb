@@ -7,6 +7,7 @@ import { explainError } from './errors'
 import type { Bootstrap, Profile, ConfigSnapshot, Run, CommandResult } from './types'
 import Brand from './components/Brand.vue'
 import Icon from './components/Icon.vue'
+import MigrationTable from './components/MigrationTable.vue'
 import Status from './components/Status.vue'
 import ConnectionEditor from './components/ConnectionEditor.vue'
 import NewScript from './components/NewScript.vue'
@@ -61,26 +62,20 @@ const inspectionRun = computed(() => {
 })
 const inspection = computed(() => inspectionRun.value?.result?.inspection ?? inspectionRun.value?.result)
 const migrations = computed(() => inspection.value?.migrations ?? [])
-const migrationQuery = ref(''), migrationPage = ref(0), migrationPageSize = 10
-const matchingMigrations = computed(() => {
-  const value = migrationQuery.value.trim().toLowerCase()
-  return value ? migrations.value.filter(m => `${m.version ?? ''} ${m.script} ${m.description ?? ''}`.toLowerCase().includes(value)) : migrations.value
-})
-const visibleMigrations = computed(() => matchingMigrations.value.slice(migrationPage.value * migrationPageSize, (migrationPage.value + 1) * migrationPageSize))
-watch([selected, releaseDirectory, migrationQuery], () => { migrationPage.value = 0 })
-watch(() => matchingMigrations.value.length, count => { migrationPage.value = Math.min(migrationPage.value, Math.max(0, Math.ceil(count / migrationPageSize) - 1)) })
-const pending = computed(() => migrations.value.filter(m => ['PENDING', 'OUT_OF_ORDER', 'OUTDATED'].includes(m.state ?? '')).length)
-const applied = computed(() => migrations.value.filter(m => ['SUCCESS', 'BASELINE', 'MISSING', 'FUTURE', 'OUTDATED'].includes(m.state ?? '')).length)
+const migrationQuery = ref(''), migrationPage = ref(0)
+watch([selected, releaseDirectory], () => { migrationPage.value = 0 })
 const missingScripts = computed(() => migrations.value.filter(m => ['MISSING', 'FUTURE'].includes(m.state ?? '')))
 function detail(id: Ref<string | undefined>) {
   const loaded = shallowRef<Run>(), error = ref(''), retry = ref(0)
   const summary = computed(() => data.value?.runs.find(run => run.id === id.value))
-  watch(() => `${summary.value?.id}:${summary.value?.sequence}:${summary.value?.status}:${retry.value}`, async (_, __, cleanup) => {
+  const migrationSummary = computed(() => Object.values(data.value?.latestMigrations ?? {}).find(run => run.id === id.value))
+  watch([id, () => summary.value?.sequence, () => summary.value?.status ?? migrationSummary.value?.status,
+    () => summary.value?.detailsOmitted, retry], async ([runId], _, cleanup) => {
     let cancelled = false; cleanup(() => { cancelled = true })
     loaded.value = undefined; error.value = ''
     const current = summary.value
-    if (!current?.detailsOmitted) return
-    try { const full = await api<Run>(`/runs/${current.id}`); if (!cancelled) loaded.value = full }
+    if (!runId || (current && !current.detailsOmitted)) return
+    try { const full = await api<Run>(`/runs/${encodeURIComponent(runId)}`); if (!cancelled) loaded.value = full }
     catch (e) { if (!cancelled) error.value = explainError(e, t, te) }
   })
   return { run: computed(() => loaded.value ?? summary.value), error, retry }
@@ -177,7 +172,7 @@ onUnmounted(() => { clearInterval(polling); updates?.close(); window.removeEvent
       <header class="sidebar-brand"><Brand /><button class="icon-button mobile-only" :aria-label="t('close')" @click="sidebar = false"><Icon name="close" /></button></header>
       <div class="workspace-label"><span class="activity-dot"></span>{{ t('workbench') }}<span class="mono">{{ data?.version }}</span></div>
       <div class="sidebar-section-heading"><h2>{{ t('configurations') }}</h2><button class="icon-button" :aria-label="t('addConfig')" @click="showProfile('add')"><Icon name="plus" /></button></div>
-      <ProfileSidebar :profiles="data?.profiles ?? []" :groups="data?.groups ?? []" :runs="data?.runs ?? []" :selected="selected" :state-directory="data?.stateDirectory ?? ''" @choose="choose" @changed="refresh" />
+      <ProfileSidebar :profiles="data?.profiles ?? []" :groups="data?.groups ?? []" :runs="data?.runs ?? []" :selected="selected" :state-directory="data?.stateDirectory ?? ''" :latest-migrations="data?.latestMigrations" @choose="choose" @changed="refresh" @open-migration="activeRun = $event; sidebar = false" />
       <button class="all-runs-button" @click="allHistory = true; sidebar = false"><Icon name="history" :size="17" />{{ t('allRuns') }}</button>
       <footer class="sidebar-footer"><span class="sidebar-caption">Flydb · {{ t('noLogin') }}</span><div class="preferences"><button class="button compact" :aria-label="t('language')" @click="locale = locale === 'zh-CN' ? 'en' : 'zh-CN'"><Icon name="globe" :size="16" />{{ locale === 'zh-CN' ? 'EN' : '中文' }}</button><button class="icon-button" :aria-label="t('theme')" @click="dark = !dark"><Icon :name="dark ? 'sun' : 'moon'" /></button></div></footer>
     </aside>
@@ -210,12 +205,11 @@ onUnmounted(() => { clearInterval(polling); updates?.close(); window.removeEvent
               <p>{{ t('historyMismatchBody', { script: missingScripts[0].script }) }}</p></div>
             <button class="button compact" @click="tab = 'connection'">{{ t('connection') }}</button>
           </div>
-          <div v-if="inspection" class="migration-summary"><div><span>{{ t('databaseVersion') }}</span><strong class="mono">{{ inspection.current ?? '—' }}</strong></div><div><span>{{ t('pending') }}</span><strong class="accent">{{ pending.toLocaleString(locale) }}</strong></div><div><span>{{ t('applied') }}</span><strong>{{ applied.toLocaleString(locale) }}</strong></div></div>
-          <input v-if="migrations.length" v-model="migrationQuery" class="migration-search" type="search" :aria-label="t('searchMigrations')" :placeholder="t('searchMigrations')"><Pagination v-if="migrations.length" v-model="migrationPage" :total="matchingMigrations.length" :size="migrationPageSize" /><div v-if="migrations.length" class="table-scroll"><table class="migration-table"><thead><tr><th>{{ t('version') }}</th><th>{{ t('script') }}</th><th>{{ t('state') }}</th></tr></thead><tbody><tr v-for="m in visibleMigrations" :key="`${m.script}-${m.state}`"><td><span class="version-tag">{{ m.version ?? 'R' }}</span></td><td><span class="script-name"><Icon name="file" :size="16" /><code>{{ m.script }}</code></span><small>{{ ['MISSING', 'FUTURE'].includes(m.state ?? '') ? t('historyOnlyScript') : m.description }}</small></td><td><Status :value="m.state ?? 'UNKNOWN'" /></td></tr></tbody></table></div>
-          <p v-else-if="checking" role="status" class="migration-empty">{{ t('checkingScripts') }}</p>
+          <MigrationTable v-model:query="migrationQuery" v-model:page="migrationPage" :inspection="inspection">
+          <p v-if="checking" role="status" class="migration-empty">{{ t('checkingScripts') }}</p>
           <div v-else-if="checkFailed" role="alert" class="notice error"><Icon name="alert" /><p>{{ t('inspectionFailed') }}</p><button v-if="typeof inspectionRequest === 'object'" class="text-button" @click="activeRun = inspectionRequest.id">{{ t('viewRun') }}</button></div>
           <div v-else class="migration-empty"><div class="empty-icon"><Icon :name="inspection ? 'folder' : 'database'" :size="32" /></div><h3>{{ t(inspection ? 'noMigrations' : 'neverChecked') }}</h3><p>{{ t(inspection ? 'noMigrationsBody' : 'neverCheckedBody') }}</p><button v-if="!inspection" class="button" :disabled="submitting || !!running" @click="action('inspect')">{{ t('refresh') }}<Icon name="arrow" /></button></div>
-          <Pagination v-if="migrations.length" v-model="migrationPage" :total="matchingMigrations.length" :size="migrationPageSize" />
+          </MigrationTable>
           <footer class="migration-footer"><button class="text-button" :disabled="submitting || !!running" @click="action('validate')"><Icon name="check" :size="15" />{{ t('validate') }}</button></footer>
           <details class="advanced-actions"><summary>{{ t('advanced') }}</summary><p>{{ t('advancedHint') }}</p><div class="actions"><button class="button" :disabled="!!running || dirty" @click="advanced = 'baseline'">{{ t('baseline') }}</button><button class="button" :disabled="!!running || dirty" @click="action('undo-plan')">{{ t('undo') }}</button><button class="button" :disabled="!!running || dirty" @click="advanced = 'repair'">{{ t('repair') }}</button><button class="button danger" :disabled="submitting || !!running || dirty || !config || !!config.error" @click="advanced = 'clean'; actionError = ''">{{ t('clean') }}</button></div></details>
         </section>
@@ -233,7 +227,7 @@ onUnmounted(() => { clearInterval(polling); updates?.close(); window.removeEvent
   </NModal>
   <NModal :show="profileModal" :mask-closable="false" :close-on-esc="false" @esc="profileDialog?.cancel()"><div class="dialog-surface profile-surface" role="dialog" :aria-label="t('addConfig')" aria-modal="true"><ProfileDialog ref="profileDialog" :initial-directory="data?.initialDirectory ?? '/'" :profile="profileMode === 'add' ? undefined : profile" :mode="profileMode" :snapshot="profileMode === 'duplicate' ? config : undefined" :default-drivers="data?.driversDirectory ?? ''" :known-keys="data?.knownKeys ?? []" :defaults="data?.configDefaults" @done="profileSaved" @cancel="profileModal = false" /></div></NModal>
   <!-- Keep modal roots mounted through leave; Naive UI releases the document scroll lock in after-leave. -->
-  <NModal :show="!!viewedRun" @update:show="value => { if (!value) activeRun = undefined }"><div class="dialog-surface run-dialog"><div v-if="runDetail.error.value" class="notice error"><p>{{ runDetail.error.value }}</p><button class="button" @click="runDetail.retry.value++">{{ t('retry') }}</button></div><RunPanel v-if="viewedRun" :key="viewedRun.id" :run="viewedRun" @close="activeRun = undefined" /></div></NModal>
+  <NModal :show="!!activeRun" @update:show="value => { if (!value) activeRun = undefined }"><div class="dialog-surface run-dialog"><div v-if="runDetail.error.value" class="notice error" role="alert"><p>{{ runDetail.error.value }}</p><button class="button" @click="runDetail.retry.value++">{{ t('retry') }}</button></div><RunPanel v-if="viewedRun" :key="viewedRun.id" :run="viewedRun" @close="activeRun = undefined" /><template v-else><p v-if="!runDetail.error.value" role="status">{{ t('loadingRun') }}</p><button class="button" @click="activeRun = undefined">{{ t('close') }}</button></template></div></NModal>
   <NModal :show="!!viewedPlan" :mask-closable="false" @update:show="value => { if (!value) previewRun = undefined }"><div class="dialog-surface plan-dialog"><div v-if="planDetail.error.value" class="notice error"><p>{{ planDetail.error.value }}</p><button class="button" @click="planDetail.retry.value++">{{ t('retry') }}</button></div><PlanPanel v-if="viewedPlan" :key="viewedPlan.id" :run="viewedPlan" :busy="submitting" @close="previewRun = undefined" @execute="action(viewedPlan.command === 'undo-plan' ? 'undo' : 'migrate', { planId: viewedPlan.result?.planId })" /></div></NModal>
   <NModal :show="discardTarget !== undefined" :mask-closable="false"><div class="dialog-surface"><h2>{{ t('discardTitle') }}</h2><p>{{ t('discardBody') }}</p><footer class="dialog-actions"><button class="button" @click="discardTarget = undefined">{{ t('cancel') }}</button><button class="button primary" @click="selected = discardTarget!; discardTarget = undefined">{{ t('discard') }}</button></footer></div></NModal>
   <NModal :show="!!advanced" :mask-closable="false"><div class="dialog-surface"><CleanDialog v-if="advanced === 'clean' && profile && config" :key="profile.id" :profile="profile" :revision="config.revision" :password="temporaryPasswords[selected] ?? ''" :busy="submitting" :error="actionError" @close="advanced = undefined" @execute="action('clean', $event)" /><template v-else-if="advanced && advanced !== 'clean'"><h2>{{ t(advanced) }}</h2><p>{{ t(advanced === 'remove' ? 'removeBody' : advanced === 'baseline' ? 'baselineBody' : 'repairBody') }}</p><p class="target-line"><code>{{ config?.effective['flydb.url'] }}</code></p><label v-if="advanced === 'baseline'" class="field"><span>{{ t('baselineVersion') }}</span><input v-model="baselineVersion" required /></label><footer class="dialog-actions"><button class="button" @click="advanced = undefined">{{ t('cancel') }}</button><button class="button primary" :disabled="submitting" @click="confirmAdvanced">{{ t('confirmOperation') }}</button></footer></template></div></NModal>

@@ -32,12 +32,14 @@ Flydb 是给开发、运维和实施人员使用的数据库版本迁移工具�
 | 让 Agent 接着处理 | “复制给 Agent”整理脱敏配置、迁移状态和最近错误；也可通过 Skill、JSON 与 MCP 接入 |
 | 在应用或流水线里自动迁移 | CLI 适配 CI，Java API 与 Spring Boot 2/3 starter 复用同一迁移引擎 |
 
+个人版用 `flydb web` 打开本机项目。0.3.10 新增[在线服务版](./docs/getting-started/team-service.md)，用 `flydb serve` 从浏览器注册账号、分配环境权限、为 Agent 和流水线签发访问凭据。浏览器、远程 MCP 和流水线命令 `flydb remote` 共用服务端版本与执行记录。
+
 ## 一条命令打开 GUI
 
 从 [Releases](https://github.com/zzxCoding/Flydb/releases/latest) 下载 ZIP，解压后运行：
 
 ```bash
-cd flydb-cli-0.3.9
+cd flydb-cli-0.3.10
 bin/flydb web
 ```
 
@@ -103,7 +105,7 @@ Flydb 管理迁移流程与数据库方言行为，不会把任意厂商 SQL 自
 - [x] **Agent 分发**：MCP 适配（TypeScript Adapter，按 CLI 版本注册领域工具，写入默认不注册）与 Plan Artifact v1 计划摘要；CLI ZIP 内附已构建 Adapter
 - [x] **本机图形工作台**：多配置、分组、迁移预览、执行记录与 Agent 上下文交接
 - [ ] **存量变更智能**：影响分析、应用引用扫描、覆盖率与未知项标注
-- [ ] **Agent 安全变更运行时**：Plan → Validate → Risk → Approval → Apply → Verify 协议
+- [ ] **Agent 安全变更运行时**：计划核对、风险评估、执行与核验。组织审批交给外部平台
 
 路线图代表方向而非交付承诺，详细说明与产品边界见 [ROADMAP.md](./ROADMAP.md)。
 
@@ -143,7 +145,7 @@ flydb.migrate();
 <dependency>
   <groupId>io.github.zzxcoding</groupId>
   <artifactId>flydb-core</artifactId>
-  <version>0.3.9</version>
+  <version>0.3.10</version>
 </dependency>
 ```
 
@@ -154,13 +156,13 @@ Spring Boot 应用选择对应 starter，容器初始化期间执行 `migrate`�
 <dependency>
   <groupId>io.github.zzxcoding</groupId>
   <artifactId>flydb-spring-boot-3-starter</artifactId>
-  <version>0.3.9</version>
+  <version>0.3.10</version>
 </dependency>
 <!-- Spring Boot 2.7 / Java 8 -->
 <dependency>
   <groupId>io.github.zzxcoding</groupId>
   <artifactId>flydb-spring-boot-2-starter</artifactId>
-  <version>0.3.9</version>
+  <version>0.3.10</version>
 </dependency>
 ```
 
@@ -204,7 +206,7 @@ bin/flydb clean --clean-disabled=false --force   # clean 默认禁用；非交�
 ./mvnw verify
 ```
 
-CLI 构建产物位于 `flydb-cli/target/flydb-cli-0.3.9.zip`。core 的 JaCoCo 行覆盖率门禁为 80%，并由 Maven Enforcer 保证零非测试运行时依赖。
+CLI 构建产物位于 `flydb-cli/target/flydb-cli-0.3.10.zip`。core 的 JaCoCo 行覆盖率门禁为 80%，并由 Maven Enforcer 保证零非测试运行时依赖。
 
 数据库集成契约默认跳过；显式设置 `-Pmysql`/`-Ppostgresql` 与 `-Dflydb.integration.database=<dialect>` 后，才会启动临时数据库执行对应测试。完整矩阵由 `.github/workflows/ci.yml` 执行。
 
