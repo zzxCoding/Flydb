@@ -74,6 +74,9 @@ bin/flydb info
 
 ## 团队共享发布：`flydb serve`
 
+![Flydb 在线服务版：按项目切换环境、查看版本化 SQL 制品及其 SHA-256](./docs/assets/flydb-team-workbench.png)
+*Flydb 0.3.10 在线服务实机截图。项目、数据库地址和 SQL 均为演示数据。*
+
 在能连接目标数据库的执行机上部署团队服务。通过 Web 上传 SQL ZIP 或编辑共享草稿，将其发布为由摘要固定的版本。环境权限区分查看、执行和管理；操作人员可以在执行前核对目标、制品摘要和 SQL 计划。
 
 流水线可用 `flydb remote` 上传、预演、确认执行和等待核验；支持 MCP 的 Agent 可接入同一个服务。Web、远程 CLI 和远程 MCP 按权限查看同一任务编号的报告。已有组织审批流程可继续放在 CI 或发布平台。远程部署所需的账号、JDBC 驱动和 HTTPS 反向代理见[团队部署指南](./docs/getting-started/team-service.md)。

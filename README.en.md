@@ -74,6 +74,9 @@ bin/flydb info
 
 ## Self-host team releases with `flydb serve`
 
+![Flydb Online Service showing project environments, a versioned SQL artifact and its SHA-256 checksum control](./docs/assets/flydb-team-workbench.en.png)
+*Flydb 0.3.10 Online Service. The project, database addresses and SQL shown are demo data.*
+
 Run the team service on a host that can connect to your target databases. Upload a SQL ZIP or edit a shared draft in the web UI, then publish a version pinned by its digest. Grant view, execute or manage access by environment and review the target, artifact digest and SQL plan before applying changes.
 
 In CI, use `flydb remote` to upload, preview, apply and wait for verification. MCP-capable agents can connect to the same service. The web, remote CLI and remote MCP can open the same task report, subject to permissions. Keep organizational approvals in your existing CI or release platform. See the [team setup guide](./docs/getting-started/team-service.md) (in Chinese) for accounts, JDBC drivers and HTTPS reverse proxy setup.
