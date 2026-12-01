@@ -13,16 +13,14 @@ English | [中文](./README.md)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](./LICENSE)
 ![Java 8+](https://img.shields.io/badge/Java-8%2B-blue)
 
-[Website & demo](https://flydb.zzxcoding.dev) · [Download](https://github.com/zzxCoding/Flydb/releases/latest) · [GUI guide](./docs/getting-started/web.en.md) · [Agent setup](./flydb-skills/README.md) · [Documentation](./docs/getting-started/README.md)
+[Website & demo](https://flydb.zzxcoding.dev) · [Download](https://github.com/zzxCoding/Flydb/releases/latest) · [Local workbench](./docs/getting-started/web.en.md) · [Team setup (Chinese)](./docs/getting-started/team-service.md) · [Agent setup](./flydb-skills/README.md) · [Documentation](./docs/getting-started/README.md)
 
-Flydb helps developers and operators manage versioned database changes. Use the local GUI to organize configurations, review SQL and watch execution; use the CLI in scripts and CI; copy context to an Agent when you want help. All three entry points share the same configuration and migration engine, while the GUI and local CLI share execution records.
+Flydb is an open-source tool for versioned database migrations. Review and run changes in the local workbench, or self-host the team service to grant access by environment and track changes submitted from the web, CI or an AI agent. Both modes use the same migration engine.
 
-MySQL, PostgreSQL, Oracle and Chinese databases including OceanBase, TiDB, DM8, KingbaseES and openGauss. **Run with Java 8+; the GUI needs no Node.js, network access or language model.**
+Flydb supports MySQL, PostgreSQL, Oracle, OceanBase, TiDB, DM8, KingbaseES and openGauss. **The CLI and local workbench support Java 8+. Opening the local workbench does not require Node.js, Internet access or a language model.**
 
 ![Flydb local workbench with environment groups, migration state and Agent handoff](./docs/assets/flydb-workbench.en.png)
 *Actual workbench UI using fictional demonstration configurations and migration records.*
-
-Use `flydb web` for the personal workbench. In 0.3.10, `flydb serve` starts the [online service edition](./docs/getting-started/team-service.md). Users can register in the browser and issue tokens for agents or CI. Administrators can grant environment access. The browser, remote MCP and the `flydb remote` CLI share releases and execution records.
 
 ## Choose how you work
 
@@ -30,7 +28,8 @@ Use `flydb web` for the personal workbench. In 0.3.10, `flydb serve` starts the 
 |---|---|
 | Manage development, staging and production configurations | Collapsible groups, drag-and-drop organization, forms and an advanced editor for the original files |
 | Review an upgrade before applying it | SQL previews, version search, pagination, full-text search and complete SQL downloads |
-| Follow execution and diagnose failures | Script progress, transaction outcomes and post-run verification; unknown outcomes stay explicit |
+| Follow execution and diagnose failures | Open the latest migration report for each profile from the local sidebar; execution and post-run verification are shown separately |
+| Share a release workflow with your team | Self-host `flydb serve` for environment-scoped access, SHA-256-pinned SQL artifacts and shared task reports across the web, remote CLI and remote MCP |
 | Bring in an Agent | “Copy for Agent” packages redacted settings, migration state and recent errors; Skills, JSON and MCP offer further integration |
 | Automate migrations in an application or pipeline | CLI for CI, a Java API and Spring Boot 2/3 starters sharing the same engine |
 
@@ -73,6 +72,12 @@ bin/flydb info
 
 </details>
 
+## Self-host team releases with `flydb serve`
+
+Run the team service on a host that can connect to your target databases. Upload a SQL ZIP or edit a shared draft in the web UI, then publish a version pinned by its digest. Grant view, execute or manage access by environment and review the target, artifact digest and SQL plan before applying changes.
+
+In CI, use `flydb remote` to upload, preview, apply and wait for verification. MCP-capable agents can connect to the same service. The web, remote CLI and remote MCP can open the same task report, subject to permissions. Keep organizational approvals in your existing CI or release platform. See the [team setup guide](./docs/getting-started/team-service.md) (in Chinese) for accounts, JDBC drivers and HTTPS reverse proxy setup.
+
 ## One migration engine across every entry point
 
 - **Review before execution**: checksum validation, concurrency locks, transaction handling and failure blocking. Changes to configuration or scripts after a preview are rechecked.
@@ -104,6 +109,7 @@ See the [database getting-started guides](./docs/getting-started/README.md) for 
 - [x] **DX and machine contract**: `--json` machine-readable output, protocolVersion contract versioning, CI integration docs, an Agent Plugins 1.0 package (`v0.3.0`; package managers and a Docker image on demand)
 - [x] **Agent distribution**: an MCP adapter (TypeScript, version-aware domain tools, writes unregistered by default) plus the Plan Artifact v1 plan digest; a built adapter ships in the CLI ZIP
 - [x] **Local workbench**: multiple configurations, groups, migration previews, execution records and Agent handoff
+- [x] **Self-hosted team releases**: versioned artifacts, environment permissions, remote CLI/MCP and post-run verification (0.3.10)
 - [ ] **Brownfield change intelligence**: impact analysis, application reference scanning, coverage with explicit unknowns
 - [ ] **Agent-safe change runtime**: plan validation, risk assessment, execution and verification with organizational approval handled externally
 
