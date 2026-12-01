@@ -13,11 +13,11 @@
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](./LICENSE)
 ![Java 8+](https://img.shields.io/badge/Java-8%2B-blue)
 
-[官网与演示](https://flydb.zzxcoding.dev) · [下载](https://github.com/zzxCoding/Flydb/releases/latest) · [GUI 上手](./docs/getting-started/web.md) · [Agent 接入](./flydb-skills/README.md) · [文档](./docs/getting-started/README.md)
+[官网与演示](https://flydb.zzxcoding.dev) · [下载](https://github.com/zzxCoding/Flydb/releases/latest) · [本机工作台](./docs/getting-started/web.md) · [团队部署](./docs/getting-started/team-service.md) · [Agent 接入](./flydb-skills/README.md) · [文档](./docs/getting-started/README.md)
 
-Flydb 是给开发、运维和实施人员使用的数据库版本迁移工具。用本机 GUI 管理多套配置、核对 SQL 和查看执行进度；用 CLI 接入脚本与 CI；有 Agent 时，一键复制上下文继续处理。三种入口使用同一份配置与迁移引擎，GUI 和同机 CLI 共用执行记录。
+Flydb 是开源的数据库版本迁移工具。个人可以用本机工作台核对 SQL、执行迁移；团队可以自托管服务，按环境授权，从 Web、CI 或 Agent 提交和跟踪数据库变更。两种用法复用同一迁移引擎。
 
-支持 MySQL、PostgreSQL、Oracle 及多种国产数据库；**Java 8+ 即可运行，GUI 无需 Node.js、外网或大模型**。
+支持 MySQL、PostgreSQL、Oracle 及多种国产数据库；**CLI 与本机工作台支持 Java 8+；打开本机工作台不需要 Node.js、互联网或大模型。**
 
 ![Flydb 本机工作台：多环境分组、迁移状态与 Agent 交接](./docs/assets/flydb-workbench.png)
 *实际工作台界面，使用虚构的演示配置与迁移记录。*
@@ -28,11 +28,10 @@ Flydb 是给开发、运维和实施人员使用的数据库版本迁移工具�
 |---|---|
 | 管理多套开发、测试和生产配置 | 按分组折叠、拖拽整理；表单与高级文件编辑直接维护原配置 |
 | 实施升级前核对变更 | 先预览 SQL；大量版本可搜索、分页，大 SQL 可全文查找与完整下载 |
-| 跟踪执行、排查失败 | 查看脚本进度、事务结果与执行后核验；保留记录，不把未知结果当成成功 |
+| 跟踪执行、排查失败 | 本机侧栏按配置显示最近一次迁移，点击直达报告；执行结果与执行后核验分开显示 |
+| 团队共用数据库发布流程 | 自托管 `flydb serve`，通过环境权限和带 SHA-256 的 SQL 制品，让 Web、远程 CLI 和远程 MCP 共用任务与核验结果 |
 | 让 Agent 接着处理 | “复制给 Agent”整理脱敏配置、迁移状态和最近错误；也可通过 Skill、JSON 与 MCP 接入 |
 | 在应用或流水线里自动迁移 | CLI 适配 CI，Java API 与 Spring Boot 2/3 starter 复用同一迁移引擎 |
-
-个人版用 `flydb web` 打开本机项目。0.3.10 新增[在线服务版](./docs/getting-started/team-service.md)，用 `flydb serve` 从浏览器注册账号、分配环境权限、为 Agent 和流水线签发访问凭据。浏览器、远程 MCP 和流水线命令 `flydb remote` 共用服务端版本与执行记录。
 
 ## 一条命令打开 GUI
 
@@ -73,7 +72,13 @@ bin/flydb info
 
 </details>
 
-## 迁移能力，贯穿三种入口
+## 团队共享发布：`flydb serve`
+
+在能连接目标数据库的执行机上部署团队服务。通过 Web 上传 SQL ZIP 或编辑共享草稿，将其发布为由摘要固定的版本。环境权限区分查看、执行和管理；操作人员可以在执行前核对目标、制品摘要和 SQL 计划。
+
+流水线可用 `flydb remote` 上传、预演、确认执行和等待核验；支持 MCP 的 Agent 可接入同一个服务。Web、远程 CLI 和远程 MCP 按权限查看同一任务编号的报告。已有组织审批流程可继续放在 CI 或发布平台。远程部署所需的账号、JDBC 驱动和 HTTPS 反向代理见[团队部署指南](./docs/getting-started/team-service.md)。
+
+## 各入口共用的迁移能力
 
 - **先核对，再执行**：checksum 校验、并发锁、事务处理与失败阻断；预览后配置或脚本发生变化时重新核验。
 - **适应现有部署环境**：Java 8 零第三方运行时依赖内核，独立 CLI 发行包，以及 Spring Boot 2/3 starter。
@@ -104,6 +109,7 @@ Flydb 管理迁移流程与数据库方言行为，不会把任意厂商 SQL 自
 - [x] **开发体验与机器契约**：`--json` 机器输出、protocolVersion 契约版本化、CI 接入文档、Agent Plugins 1.0 插件包（`v0.3.0`；包管理器与 Docker 镜像按需启动）
 - [x] **Agent 分发**：MCP 适配（TypeScript Adapter，按 CLI 版本注册领域工具，写入默认不注册）与 Plan Artifact v1 计划摘要；CLI ZIP 内附已构建 Adapter
 - [x] **本机图形工作台**：多配置、分组、迁移预览、执行记录与 Agent 上下文交接
+- [x] **自托管团队发布**：版本库、环境权限、远程 CLI/MCP 和执行后核验（0.3.10）
 - [ ] **存量变更智能**：影响分析、应用引用扫描、覆盖率与未知项标注
 - [ ] **Agent 安全变更运行时**：计划核对、风险评估、执行与核验。组织审批交给外部平台
 
