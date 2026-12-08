@@ -2,11 +2,12 @@
 import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ApiError } from '../api'
+import type { ConfigSnapshot } from '../types'
 import Icon from './Icon.vue'
 const ConfigTextEditor = defineAsyncComponent(() => import('./ConfigTextEditor.vue').then(module => module.default))
 interface Document { fileName: string; config: string; content: string; revision: string; references: string[] }
 const props = defineProps<{ project: string; environment: string; alias: string; knownKeys: string[]
-  defaults?: Record<string,string>; api: <T>(action: string, args: object) => Promise<T> }>()
+  defaults?: Record<string,string>; snapshot?: ConfigSnapshot; api: <T>(action: string, args: object) => Promise<T> }>()
 const emit = defineEmits<{ dirty: [value: boolean]; busy: [value: boolean]; saved: [] }>()
 const { t, locale } = useI18n()
 const tr = (zh: string, en: string) => locale.value === 'en' ? en : zh
@@ -75,6 +76,7 @@ onBeforeUnmount(() => { mounted = false; emit('busy',false) })
     <p v-if="original" class="muted small source-references">{{ tr('直接引用此文件','Direct references') }} · {{ original.references.join('，') }}</p>
     <p v-if="error" class="notice error" role="alert">{{ error }}</p>
     <p v-if="saved" class="notice success" role="status">{{ tr('已保存到服务器原文件','Saved to the original file on the server') }}</p>
+    <p v-if="snapshot?.sources['flydb.driver-download'] === 'OFFLINE_MODE'" class="notice warning">{{ t('teamDriverOffline') }}</p>
     <section v-if="disk" class="source-comparison">
       <h3>{{ t('currentFile') }}</h3>
       <ConfigTextEditor :model-value="disk.content" :filename="disk.fileName" :known-keys="knownKeys" readonly :label="t('currentFile')" />

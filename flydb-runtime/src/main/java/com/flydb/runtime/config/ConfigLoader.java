@@ -48,18 +48,26 @@ public final class ConfigLoader {
     public CliConfiguration load(Path explicitConfig, Path workingDirectory,
                                  Path installDirectory, Map<String, String> environment,
                                  Map<String, String> cliOverrides) {
-        return load(explicitConfig, workingDirectory, installDirectory, environment, cliOverrides, false);
+        return load(explicitConfig, workingDirectory, installDirectory, environment, cliOverrides, false, false);
+    }
+
+    /** 在线环境的驱动策略优先取连接文件，避免被服务进程统一覆盖。 */
+    public CliConfiguration loadOnline(Path explicitConfig, Path workingDirectory, Path installDirectory,
+                                       Map<String, String> environment, Map<String, String> overrides) {
+        return load(explicitConfig, workingDirectory, installDirectory, environment, overrides, false, true);
     }
 
     /** 离线创建脚本只解析发现相关字段，不访问凭据或加载驱动。 */
     public CliConfiguration loadForScripts(Path explicitConfig, Path workingDirectory, Path installDirectory,
                                            Map<String, String> environment, Map<String, String> cliOverrides) {
-        return load(explicitConfig, workingDirectory, installDirectory, environment, cliOverrides, true);
+        return load(explicitConfig, workingDirectory, installDirectory, environment, cliOverrides, true, false);
     }
 
     private CliConfiguration load(Path explicitConfig, Path workingDirectory, Path installDirectory,
-                                  Map<String, String> environment, Map<String, String> cliOverrides, boolean scriptsOnly) {
+                                  Map<String, String> environment, Map<String, String> cliOverrides, boolean scriptsOnly,
+                                  boolean online) {
         Map<String, String> values = defaults();
+        if (online) values.put("flydb.driver-download", "never");
         Map<String, String> sources = new LinkedHashMap<String, String>();
         Map<String, String> declaredAt = new LinkedHashMap<String, String>();
         markSources(sources, values, "DEFAULT");
@@ -68,7 +76,17 @@ public final class ConfigLoader {
             loadFile(configFile, values, sources, declaredAt, new java.util.HashSet<Path>());
         }
         Map<String, String> environmentValues = new LinkedHashMap<String, String>();
-        mergeEnvironment(environmentValues, environment, declaredAt);
+        Map<String, String> environmentOrigins = new LinkedHashMap<String, String>();
+        mergeEnvironment(environmentValues, environment, environmentOrigins);
+        if (online) {
+            for (String key : Arrays.asList("flydb.driver-download", "flydb.offline")) {
+                if (!"DEFAULT".equals(sources.get(key))) {
+                    environmentValues.remove(key);
+                    environmentOrigins.remove(key);
+                }
+            }
+        }
+        declaredAt.putAll(environmentOrigins);
         values.putAll(environmentValues);
         markSources(sources, environmentValues, "ENVIRONMENT");
         values.putAll(cliOverrides);

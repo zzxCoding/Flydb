@@ -66,7 +66,7 @@ final class TeamConfigFile {
                 try { if (!path.toRealPath().equals(target)) continue; }
                 catch (NoSuchFileException missing) { continue; }
                 if (catalog.role(actor, parts[0], parts[1]) != TeamCatalog.Role.MANAGE) throw forbidden();
-                result.add(scope + " · " + alias);
+                result.add(directory.currentScope(scope) + " · " + alias);
             }
         }
         return result;

@@ -3,6 +3,7 @@ import { createApp, nextTick, type App } from 'vue'
 import { afterEach, expect, it, vi } from 'vitest'
 import TeamApp from './TeamApp.vue'
 import OnlineSettings from './components/OnlineSettings.vue'
+import OnlineCreateEnvironment from './components/OnlineCreateEnvironment.vue'
 import TeamMcpPanel from './components/TeamMcpPanel.vue'
 import { i18n } from './i18n'
 
@@ -18,7 +19,23 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-it.each([true, false])('shows the Streamable HTTP connection fields for the current identity (%s)', async (personalToken) => {
+it('keeps focus in both environment identifier inputs', async () => {
+  const root = document.createElement('div')
+  document.body.append(root)
+  app = createApp(OnlineCreateEnvironment, { environments: [], api: vi.fn() }).use(i18n)
+  app.mount(root)
+  await vi.waitFor(() => expect(document.querySelector('.environment-dialog')).not.toBeNull())
+  for (const placeholder of ['orders', 'uat']) {
+    const field = document.querySelector<HTMLInputElement>(`.environment-dialog input[placeholder="${placeholder}"]`)!
+    field.focus()
+    expect(document.activeElement).toBe(field)
+  }
+})
+
+it.each([
+  { personalToken: true, endpoint: 'http://192.0.2.10:8822/mcp', allowHttp: true },
+  { personalToken: false, endpoint: 'http://127.0.0.1:8822/mcp', allowHttp: false },
+])('shows connection fields for $endpoint', async ({ personalToken, endpoint, allowHttp }) => {
   const methods: string[] = []
   const request = async (path: string, init: RequestInit) => {
     expect(path).toBe('/mcp')
@@ -33,13 +50,13 @@ it.each([true, false])('shows the Streamable HTTP connection fields for the curr
   }
   const root = document.createElement('div')
   document.body.append(root)
-  app = createApp(TeamMcpPanel, { endpoint: 'http://127.0.0.1:8822/mcp', personalToken, user: 'reader', request }).use(i18n)
+  app = createApp(TeamMcpPanel, { endpoint, personalToken, user: 'reader', request }).use(i18n)
   app.mount(root)
   await vi.waitFor(() => expect(root.querySelector('[role=status]')?.textContent).toMatch(/reader.*2025-11-25/))
   expect(methods).toEqual(['initialize', 'notifications/initialized', 'tools/list'])
   expect(root.querySelector('.client-switch [aria-pressed=true]')?.textContent).toContain('Streamable HTTP')
   expect(root.textContent?.includes('Authorization: Bearer')).toBe(personalToken)
-  const server = { type: 'http', url: 'http://127.0.0.1:8822/mcp' }
+  const server = { type: 'http', url: endpoint }
   const readSnippet = () => JSON.parse(root.querySelector('.snippet code')!.textContent!)
   expect(readSnippet()).toEqual({
     mcpServers: { flydb: {
@@ -55,9 +72,14 @@ it.each([true, false])('shows the Streamable HTTP connection fields for the curr
     ...server,
     ...(personalToken && { headers: { Authorization: 'Bearer ${input:flydb-token}' } }),
   })
+  Array.from(root.querySelectorAll<HTMLButtonElement>('.client-switch button'))
+    .find(button => button.textContent?.trim() === 'CLI')!.click()
+  await nextTick()
+  expect(root.querySelector('.snippet code')?.textContent)
+    .toContain('remote ' + (allowHttp ? '--allow-http ' : '') + 'catalog')
 })
 
-it('opens a shared MCP preview from its task link and lets a viewer inspect SQL', async () => {
+it.each([false, true])('opens a shared MCP preview when its environment is deleted (%s)', async deleted => {
   const task = {
     id: 'shared-preview',
     actor: 'publisher',
@@ -74,7 +96,7 @@ it('opens a shared MCP preview from its task link and lets a viewer inspect SQL'
     user: 'reader',
     environments: [
       { project: 'orders', environment: 'dev', role: 'view', releases: ['v1'], config: 'default' },
-      { project: 'orders', environment: 'qa', role: 'view', releases: ['v1', 'v2'], config: 'default' },
+      ...(!deleted ? [{ project: 'orders', environment: 'qa', role: 'view', releases: ['v1', 'v2'], config: 'default' }] : []),
     ],
   }
   vi.stubGlobal(
@@ -97,7 +119,12 @@ it('opens a shared MCP preview from its task link and lets a viewer inspect SQL'
   app = createApp(TeamApp).use(i18n)
   app.mount(root)
   await vi.waitFor(() => expect(root.textContent).toContain('jdbc:example:qa'))
-  expect(root.querySelector('.profile-row[aria-current]')?.textContent).toContain('qa')
+  if (deleted) {
+    expect(root.querySelector('.task-detail')?.textContent).toContain('orders/qa')
+    expect(root.querySelector('.profile-heading')).toBeNull()
+  } else {
+    expect(root.querySelector('.profile-row[aria-current]')?.textContent).toContain('qa')
+  }
   expect(root.textContent).toContain('V1__example.sql')
   await vi.waitFor(() => expect(root.textContent).toContain('SELECT 1'))
   expect(root.querySelector('input[type=checkbox]')).toBeNull()

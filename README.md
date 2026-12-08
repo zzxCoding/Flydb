@@ -13,7 +13,7 @@
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](./LICENSE)
 ![Java 8+](https://img.shields.io/badge/Java-8%2B-blue)
 
-[官网与演示](https://flydb.zzxcoding.dev) · [下载](https://github.com/zzxCoding/Flydb/releases/latest) · [本机工作台](./docs/getting-started/web.md) · [团队部署](./docs/getting-started/team-service.md) · [Agent 接入](./flydb-skills/README.md) · [文档](./docs/getting-started/README.md)
+[官网与演示](https://flydb.zzxcoding.dev) · [下载](https://github.com/zzxCoding/Flydb/releases/latest) · [本机工作台](./docs/getting-started/web.md) · [在线服务版](./docs/getting-started/team-service.md) · [Agent 接入](./flydb-skills/README.md) · [文档](./docs/getting-started/README.md)
 
 Flydb 是开源的数据库版本迁移工具。个人可以用本机工作台核对 SQL、执行迁移；团队可以自托管服务，按环境授权，从 Web、CI 或 Agent 提交和跟踪数据库变更。两种用法复用同一迁移引擎。
 
@@ -38,7 +38,7 @@ Flydb 是开源的数据库版本迁移工具。个人可以用本机工作台�
 从 [Releases](https://github.com/zzxCoding/Flydb/releases/latest) 下载 ZIP，解压后运行：
 
 ```bash
-cd flydb-cli-0.3.10
+cd flydb-cli-0.3.11
 bin/flydb web
 ```
 
@@ -72,14 +72,14 @@ bin/flydb info
 
 </details>
 
-## 团队共享发布：`flydb serve`
+## 在线服务版
 
 ![Flydb 在线服务版：按项目切换环境、查看版本化 SQL 制品及其 SHA-256](./docs/assets/flydb-team-workbench.png)
 *Flydb 0.3.10 在线服务实机截图。项目、数据库地址和 SQL 均为演示数据。*
 
 在能连接目标数据库的执行机上部署团队服务。通过 Web 上传 SQL ZIP 或编辑共享草稿，将其发布为由摘要固定的版本。环境权限区分查看、执行和管理；操作人员可以在执行前核对目标、制品摘要和 SQL 计划。
 
-流水线可用 `flydb remote` 上传、预演、确认执行和等待核验；支持 MCP 的 Agent 可接入同一个服务。Web、远程 CLI 和远程 MCP 按权限查看同一任务编号的报告。已有组织审批流程可继续放在 CI 或发布平台。远程部署所需的账号、JDBC 驱动和 HTTPS 反向代理见[团队部署指南](./docs/getting-started/team-service.md)。
+流水线可用 `flydb remote` 上传、预演、确认执行和等待核验；支持 MCP 的 Agent 可接入同一个服务。Web、远程 CLI 和远程 MCP 按权限查看同一任务编号的报告。已有组织审批流程可继续放在 CI 或发布平台。首次部署、Linux 后台启停、升级已有实例和内网访问见[在线服务版指南](./docs/getting-started/team-service.md)。
 
 ## 各入口共用的迁移能力
 
@@ -154,7 +154,7 @@ flydb.migrate();
 <dependency>
   <groupId>io.github.zzxcoding</groupId>
   <artifactId>flydb-core</artifactId>
-  <version>0.3.10</version>
+  <version>0.3.11</version>
 </dependency>
 ```
 
@@ -165,13 +165,13 @@ Spring Boot 应用选择对应 starter，容器初始化期间执行 `migrate`�
 <dependency>
   <groupId>io.github.zzxcoding</groupId>
   <artifactId>flydb-spring-boot-3-starter</artifactId>
-  <version>0.3.10</version>
+  <version>0.3.11</version>
 </dependency>
 <!-- Spring Boot 2.7 / Java 8 -->
 <dependency>
   <groupId>io.github.zzxcoding</groupId>
   <artifactId>flydb-spring-boot-2-starter</artifactId>
-  <version>0.3.10</version>
+  <version>0.3.11</version>
 </dependency>
 ```
 
@@ -215,7 +215,7 @@ bin/flydb clean --clean-disabled=false --force   # clean 默认禁用；非交�
 ./mvnw verify
 ```
 
-CLI 构建产物位于 `flydb-cli/target/flydb-cli-0.3.10.zip`。core 的 JaCoCo 行覆盖率门禁为 80%，并由 Maven Enforcer 保证零非测试运行时依赖。
+CLI 构建产物位于 `flydb-cli/target/flydb-cli-0.3.11.zip`。core 的 JaCoCo 行覆盖率门禁为 80%，并由 Maven Enforcer 保证零非测试运行时依赖。
 
 数据库集成契约默认跳过；显式设置 `-Pmysql`/`-Ppostgresql` 与 `-Dflydb.integration.database=<dialect>` 后，才会启动临时数据库执行对应测试。完整矩阵由 `.github/workflows/ci.yml` 执行。
 

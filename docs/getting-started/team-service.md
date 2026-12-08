@@ -1,68 +1,116 @@
-# 在线服务版（0.3.10）
+# 在线服务版
 
-在能连接目标数据库的服务器上运行 `flydb serve`。浏览器和 MCP 客户端通过同一个服务提交或查询任务。个人版在本机使用 `flydb web`。需要组织审批时，可由团队现有的发布平台处理。
+在能连接数据库的服务器上运行 `flydb serve`。同事登录网页后可以管理环境和版本文件，CI 和 Agent 通过远程 CLI 或 MCP 访问同一份发布任务。
 
-## 启动服务
+[首次部署](#首次部署) · [从其他电脑访问](#从其他电脑访问) · [升级已有服务](#升级已有服务) · [从网页新建环境](#从网页新建环境) · [Web 发布](#web-发布) · [远程 CLI](#用-cli-从执行机或-ci-发布) · [远程 MCP](#远程-mcp) · [常见问题](#常见问题)
 
-从空白开始时，执行机只需准备发行包、JDBC 驱动和账号清单。下面这份最小 `team.json` 允许维护人员首次登录后从网页新建项目和环境。
+## 首次部署
 
-```json
+### 1. 解压并创建清单
+
+在服务器安装 Java 8 或更高版本。从 GitHub Release 下载 `flydb-cli-0.3.11.zip`，用同名 `.sha256` 校验后解压。把已有的 JDBC 驱动放进解压目录的 `drivers/`，或为环境指定驱动目录。以下命令以服务运行账号在解压目录内执行。
+
+```sh
+cd /srv/flydb/flydb-cli-0.3.11
+sh bin/flydb version
+mkdir -p conf
+(set -C; cat > conf/team.json <<'JSON'
 {
   "users": {
-    "admin": {"tokenEnv": "TEAM_ADMIN_KEY", "manageUsers": true, "editConfigFiles": true, "grants": {}}
+    "admin": {
+      "tokenEnv": "TEAM_ADMIN_KEY",
+      "manageUsers": true,
+      "editConfigFiles": true,
+      "grants": {}
+    }
   },
   "projects": {}
 }
+JSON
+)
 ```
 
-### 用部署清单预先登记环境
+此清单创建一个维护者入口。项目和环境可以在首次登录后从网页新建。已有清单也可以直接用，路径按实际位置填写。[GitHub Release](https://github.com/zzxCoding/Flydb/releases/latest)
 
-1. 在执行机准备 CLI 发行包、JDBC 驱动、可用的环境配置文件和凭据引用。服务账号需要读取这些文件。管理员可在 Web 上传脚本制品，CI 也可将制品放到执行机可读的目录。
-2. 如果已有版本包，将完整迁移目录的内容打为 ZIP，保留版本化文件名及子目录。包含历史上已应用的脚本，以便 Flydb 校验历史。用 `shasum -a 256 releases/v2.zip`（Linux 可用 `sha256sum`）取得摘要。
-   准备从 Web 上传的团队可以省略清单中的 `releases`，首次登录后再创建版本。
-3. 在服务器创建如下 `team.json`。把摘要换成实际的 64 位小写十六进制值。路径相对于清单文件。示例中项目、环境、发布版本和配置别名可自由命名。
+### 2. 准备管理员的启动凭据
 
-```json
-{
-  "publicOrigin": "https://flydb.example.internal",
-  "users": {
-    "qa-reader": {"tokenEnv": "TEAM_READER_KEY", "grants": {"orders/qa": "view"}},
-    "release-bot": {"tokenEnv": "TEAM_RELEASE_KEY", "grants": {"orders/qa": "execute"}},
-    "qa-admin": {"tokenEnv": "TEAM_ADMIN_KEY", "manageUsers": true, "grants": {"orders/qa": "manage"}}
-  },
-  "projects": {
-    "orders": {
-      "releases": {
-        "v2": {"archive": "releases/v2.zip", "sha256": "<发布 ZIP 的 SHA-256>"}
-      },
-      "environments": {
-        "qa": {
-          "workingDirectory": "orders",
-          "configs": {"default": "deploy/qa.conf", "next": "deploy/qa-next.conf"}
-        }
-      }
-    }
-  }
-}
-```
-
-### 登录工作台
-
-由凭据管理器向服务进程注入每个账号独立的随机访问密钥（至少 32 个字符）。这些密钥用于访问 Flydb。数据库密码继续由所选 `.conf` 的环境引用或密码文件提供。省略环境的 `driversDirectory` 时使用发行包的 `drivers/`。
+清单里的 `TEAM_ADMIN_KEY` 填的是环境变量名。已有凭据时，将原值注入该变量。全新部署可以生成一次并存到服务账号的私有目录，供启动和首次激活使用。
 
 ```sh
-bin/flydb serve --catalog /srv/flydb/team.json --state-dir /srv/flydb/team-state --port 8822
+mkdir -p "$HOME/.flydb-secrets"
+chmod 700 "$HOME/.flydb-secrets"
+# 仅在首次部署且尚无原密钥时生成一次。已存在的文件会保留。
+if [ ! -e "$HOME/.flydb-secrets/team-admin.key" ]; then
+  (umask 077; set -C; openssl rand -hex 32 > "$HOME/.flydb-secrets/team-admin.key")
+fi
 ```
 
-在服务器本机打开 `http://127.0.0.1:8822/`，点击「首次使用？注册账号」，自行设置账号与密码。注册成功后直接进入工作台，新账号的环境列表为空。管理员点击侧栏底部居中的账号名，打开「账号管理」，选择该账号，给所需环境分配只读、可执行或环境管理员权限。授权副本沿用其权限来源环境的设置。执行记录用 `@账号名` 标记自注册身份。
+### 3. 启动并登录
 
-账号管理权限由部署清单的 `manageUsers: true` 明确指定。升级已有部署时，为负责管理账号的人设置此项并重启。清单中已有个人凭据的成员首次在注册页填写原账号与自选密码，再使用原凭据验证归属，即可用密码登录并沿用原执行记录与权限。只有网关身份的成员继续从公司统一入口进入。
+Linux 可用随包脚本在后台运行。脚本会优先使用已注入的 `TEAM_ADMIN_KEY`，否则读取上一步的密钥文件。用非默认变量名或多个账号时，由启动环境分别注入清单要求的变量。
 
-同一浏览器刷新或打开新标签页会恢复登录。默认会话最长 12 小时；在自己的设备上可勾选「保持登录 7 天」。退出登录或服务重启后需重新登录。密码以每个账号独立加盐的 PBKDF2-HMAC-SHA256 校验值保存。请将服务状态目录中的 `accounts.json` 随权限、版本和历史一起备份。
+```sh
+sh bin/flydb-service.sh start conf/team.json
+sh bin/flydb-service.sh status
+sh bin/flydb-service.sh logs
+```
 
-远程使用时将配置的 HTTPS 源反向代理到这个回环端口，传递原 Host 或使用上游回环 Host。服务接受与清单相符的浏览器 Origin。执行机防火墙和代理访问策略由内网维护者配置。每个状态目录仅可运行一个服务实例。
+需要停服时运行 `sh bin/flydb-service.sh stop`。脚本需要 Linux 的 `/proc` 和 `flock`（通常由 `util-linux` 提供）。默认端口 `8822`，状态与日志放在解压目录的 `team-state/`。
+
+也可以前台启动。在启动命令所在的同一个终端加载密钥。
+
+```sh
+export TEAM_ADMIN_KEY="$(cat "$HOME/.flydb-secrets/team-admin.key")"
+sh bin/flydb serve --catalog "$PWD/conf/team.json" --state-dir "$PWD/team-state" --port 8822
+```
+
+启动后从服务器本机打开 `http://127.0.0.1:8822/`，点击「首次使用？注册账号」。用清单中的 `admin` 注册并设置网页密码，出现「原个人访问凭据」后填入上一步的密钥。以后直接用账号密码登录。使用其他电脑时，先配置下面的访问地址。
+
+## 从其他电脑访问
+
+0.3.11 支持在可信内网直接监听服务器网卡的 IPv4 地址。已启动的服务先用原来的方式停止。把示例中的 `192.168.1.86` 换成服务器实有地址，并在防火墙开放同事所在网段到服务端口的访问。
+
+```sh
+FLYDB_SERVICE_BIND=192.168.1.86 FLYDB_SERVICE_PORT=8822 \
+  sh bin/flydb-service.sh start conf/team.json
+```
+
+同事打开 `http://192.168.1.86:8822/`。MCP 使用同一地址加 `/mcp`，远程 CLI 直连时附 `--allow-http`。前台启动用 `flydb serve --bind 192.168.1.86` 加原来的清单、端口及状态目录参数。服务只接受配置的访问地址。未配置 `--bind` 时默认监听 `127.0.0.1`。
+
+| 后台脚本变量 | 用途 | 缺省值 |
+|---|---|---|
+| `FLYDB_SERVICE_BIND` | 内网监听地址 | `127.0.0.1` |
+| `FLYDB_SERVICE_PORT` | 监听端口 | `8822` |
+| `FLYDB_SERVICE_STATE_DIR` | 账号、版本、任务和脚本日志的目录。`start`、`stop`、`status`、`logs` 都使用同一个目录 | 解压目录下的 `team-state/` |
+
+跨非受信网络时使用 HTTPS 反向代理。把外部访问地址（例如 `https://flydb.example.internal`）填到清单的 `publicOrigin`，将代理上游指向服务的回环端口，并转发 `/`、`/team/` 和 `/mcp`。代理可传递原 Host 或使用上游回环 Host。Flydb 校验浏览器的 Origin。内网 HTTP 直连的账号与凭据经明文传输。
+
+<details>
+<summary>接入已有身份网关</summary>
 
 已有内网身份入口时，可在清单顶层填写 `gatewayTokenEnv`，指向**独立于个人密钥**的网关密钥。网关先认证用户，丢弃客户端传入的 `X-Flydb-User`、`X-Flydb-Gateway`，再分别设置受信账号 ID 和网关密钥。通过网关使用的账号可省略 `tokenEnv`。工作台自动读取网关身份。项目与环境的授权始终由 Flydb 校验。使用个人 Bearer 时，网关应透传 Authorization。
+
+</details>
+
+## 升级已有服务
+
+1. 记录当前服务使用的 `team.json`、状态目录、JDBC 驱动目录和启动变量。等正在运行的任务结束，再按原来的方式停止服务。
+2. 备份状态目录、清单及其中引用的连接配置、制品和凭据文件。将 `0.3.11` 解压到新目录，把所需 JDBC 驱动放到新包的 `drivers/`，或沿用原先显式配置的目录。
+3. 在新目录加载原启动变量，指向**原来的清单和状态目录**。示例使用绝对路径，以免切换目录后读到一份全新的状态。内网直连时在第一行一并指定原服务的 `FLYDB_SERVICE_BIND` 和端口。每个状态目录同一时间只供一个实例使用。
+
+   ```sh
+   FLYDB_SERVICE_STATE_DIR=/srv/flydb/team-state \
+     sh bin/flydb-service.sh start /srv/flydb/conf/team.json
+   FLYDB_SERVICE_STATE_DIR=/srv/flydb/team-state sh bin/flydb-service.sh status
+   ```
+
+4. 用原账号登录，选择已有版本点「刷新状态」。若此前遇到管理员打开结果时提示无权限，重新刷新或预演会生成可访问的新记录。保留升级前的安装目录和备份，便于需要时恢复。
+
+## 账号与访问凭据
+
+普通同事注册后即可登录。管理员从侧栏底部居中的账号名打开「账号管理」，给新账号分配所需环境的查看、执行或管理权限。能分配账号权限的维护者在部署清单中标记为 `"manageUsers": true`。由清单预设个人凭据的账号，首次注册时用原账号和原个人访问凭据激活，可沿用现有权限与任务身份。
+
+同一浏览器刷新或新开标签页会恢复登录。默认会话最长 12 小时，自己的设备可勾选「保持登录 7 天」。退出或服务重启后重新登录。网页账号、密码校验值和凭据管理状态随状态目录备份。
 
 ### 为 Agent 或流水线创建访问凭据
 
@@ -74,12 +122,47 @@ bin/flydb serve --catalog /srv/flydb/team.json --state-dir /srv/flydb/team-state
 
 ## 从网页新建环境
 
-1. 在左栏「项目与环境」旁点「新建环境」。如果已有能管理的环境，默认打开「复制已有配置」，选中当前环境正在使用的连接别名。可切换到其他已登记的环境、连接别名或「从空白创建」。选择已有项目或「新建项目…」，填写环境标识，例如 `uat`。已有项目还需选择一个自己能管理的环境，新环境跟随它的访问权限。创建新项目时，初始只有创建人可见；部署者随后可在其他人的 `grants` 中为该项目的首个环境分配角色。
+1. 在左栏「项目与环境」旁点「新建环境」。有现成的开发环境时，选「复制已有配置」，确认来源环境和连接别名。有全新连接时，选「从空白创建」。填写项目和环境标识，例如 `orders/uat`。已有项目需选一个你能管理的环境，新环境沿用所选环境的人员权限。新建项目初始仅创建人可见，可在「账号管理」分配其他人的角色。
 2. 选择数据库类型，填写 Flydb **服务器**能访问的主机、端口、数据库名和用户名，也可切换到完整 JDBC 地址。数据库密码支持直接输入或引用服务进程中已有的环境变量。直接输入的密码保存在受限的独立文件中，生成的配置只包含相对文件引用。
 3. 复制时只填差异。例如保留主机、端口和凭据，只换库名。默认生成独立副本；勾选「跟随源配置文件」会生成引用源文件的配置，之后源文件的变更影响未覆盖项。原来的导入、驱动目录、占位符和密码文件引用继续生效。源环境的在线发布覆盖值取创建时的快照。展开「查看和调整发布配置」可搜索键名、查看来源和说明、修改本环境的覆盖项或已有 SQL 占位符。底部显示改动项数。版本文件和任务历史从空白开始。
 4. 点「创建环境」后进入新环境的「连接与配置」。每个新环境拥有独立的 `flydb.conf`、空的版本列表和执行历史。可在此打开原文件核对连接，再到「版本文件」上传第一份 ZIP 或在线编写 SQL。创建过程只写入服务状态目录，数据库写入从预演后的确认执行开始。
 
-新建需要账号具备 `"editConfigFiles": true`。同一项目内，被选为权限来源的环境还要求 `manage`。新环境和凭据随 `--state-dir` 一起备份。Web 接口是 `POST /team/createEnvironment`，参数为 `project`、`environment`、`url` 及可选的 `user`、`password` 或 `passwordEnv`。已有项目还需 `accessFrom`（同项目的环境标识）。复制时用 `environmentTemplate` 传入来源的 `project`、`environment` 与 `config` 读取脱敏快照。创建请求的 `template` 指定这三个标识、快照的 `revision` 与可选的 `inherit`。只需提交要变更的连接字段，发布参数及占位符差异放入 `optionEdits`。来源已变更时会收到 409。成功后，获授权的同事在 Web 与 MCP 环境列表中都能看到它。
+新建需要账号具备 `"editConfigFiles": true`。同一项目内，选作权限来源的环境还要求 `manage`。新环境及其凭据随 `--state-dir` 一起备份。创建成功后，获授权的同事可以在 Web 和 MCP 环境列表中看到它。
+
+<details>
+<summary>用清单批量登记已有环境和发布包</summary>
+
+可以把团队已有连接和版本写入 `team.json`。路径相对于清单文件。将完整迁移目录做成 ZIP，保留子目录和已执行过的原始 SQL，用 `sha256sum releases/v2.zip`（macOS 用 `shasum -a 256`）取得文件摘要。计划通过 Web 上传时，可以省略 `releases`。
+
+```json
+{
+  "users": {
+    "qa-admin": {"tokenEnv": "TEAM_ADMIN_KEY", "manageUsers": true, "editConfigFiles": true, "grants": {"orders/qa": "manage"}},
+    "qa-reader": {"tokenEnv": "TEAM_READER_KEY", "grants": {"orders/qa": "view"}},
+    "release-bot": {"tokenEnv": "TEAM_RELEASE_KEY", "grants": {"orders/qa": "execute"}}
+  },
+  "projects": {
+    "orders": {
+      "releases": {"v2": {"archive": "releases/v2.zip", "sha256": "<实际 ZIP 的 SHA-256>"}},
+      "environments": {
+        "qa": {"workingDirectory": "orders", "configs": {"default": "deploy/qa.conf", "next": "deploy/qa-next.conf"}}
+      }
+    }
+  }
+}
+```
+
+以服务账号确认能读取这些文件，并为清单中的每个 `tokenEnv` 注入至少 32 个字符的独立密钥。数据库密码由相应 `.conf` 的环境变量引用或密码文件提供。
+
+</details>
+
+## 管理环境
+
+选中环境后，标题右侧的「管理环境」可修改环境标识和显示名称、进入「连接与配置」或删除环境。显示名称用于网页侧栏和标题。修改标识后，目录和接入示例使用新标识，原有权限、分组、连接、制品和历史链接会跟随原环境。CLI 和 MCP 用旧标识也能找到同一环境，旧标识仍由该环境保留。改动保存在服务状态目录中，部署清单继续使用原登记项。需具备该环境的 `manage` 权限。
+
+删除时核对项目和环境标识。确认后，环境从可用列表移除并停止接收发布操作。已保存的连接、版本和执行记录保留，其他环境继续使用各自的配置。运行中的环境须等任务结束后才能删除。通过左栏「已删除环境」可以恢复；原标识在恢复前保留给该环境。
+
+CLI 可用 `remote catalog` 查询管理权限和修订号，再用 `remote --scope orders/qa rename-environment --id uat --revision <修订号>` 改标识。删除用 `remove-environment --revision <修订号> --confirm`，恢复用 `restore-environment --revision <修订号>`。管理员可在 CLI 目录的 `removedEnvironments` 中查找已删除环境及其修订号。
 
 ## 复制项目与整理环境
 
@@ -92,6 +175,12 @@ bin/flydb serve --catalog /srv/flydb/team.json --state-dir /srv/flydb/team-state
 「全部执行记录」可按项目、环境、版本、发起人、来源或任务编号搜索该账号有权查看的所有历史。每页 25 条，可翻阅较早记录。打开任务后能查看执行和核验、复制链接，并返回原来的历史入口。
 
 ## Web 发布
+
+1. 在「版本文件」上传 SQL ZIP，或基于已有版本编辑草稿。准备好后点「发布为新版本」。
+2. 到「迁移」选择刚发布的版本，点「刷新状态」查看数据库历史，再点「预演发布」核对目标、制品摘要、脚本和 SQL。
+3. 确认后执行，记下任务编号。在「执行记录」分别查看执行结果和执行后核验。有该环境查看权限的同事也能打开同一任务，发起者可在任务提交后关闭网页。
+
+组织已有的放行流程可在现有 CI 或发布平台完成，再由同一 Flydb 身份确认先前的预演。
 
 ### 准备版本文件
 
@@ -131,13 +220,13 @@ bin/flydb serve --catalog /srv/flydb/team.json --state-dir /srv/flydb/team-state
 
 选择发布版本后点「校验发布版本」，可核对历史与制品并解析待执行的 SQL。管理员可预览撤销 SQL 并确认执行，也可按需登记存量库基线、修复历史或清空数据库。维护操作先显示实际数据库目标、数据库账号、历史表及版本。核对后五分钟内由本人确认。清空将删除当前 schema 中的对象和数据，默认由服务器配置禁止。显式允许清空的环境还需要勾选确认并输入 `CLEAN`。操作进入同一份执行记录，可按任务编号查看结果和写入后的核验。
 
-共享预演强制执行内建迁移校验，只读取数据库，跳过项目的 validate 回调。共享执行使用相同的内建校验。执行后的核验会调用项目配置的 validate 回调。在线服务版只加载执行机上已有的驱动。
+共享预演强制执行内建迁移校验，只读取数据库，跳过项目的 validate 回调。共享执行使用相同的内建校验。执行后的核验会调用项目配置的 validate 回调。
 
-预演会显示实际数据库目标、脚本数、语句数、计划 ID 与制品摘要。确认后获得执行任务编号，关闭浏览器或 MCP 客户端后可从另一位有该环境权限的同事账号继续查看。运行成功与执行后核验分别显示。进程异常终止留下的非终态记录标为 UNKNOWN，需要核对数据库现场。
+进程异常终止留下的非终态记录会标为 `UNKNOWN`。通过该环境的历史和数据库实际状态核对结果，再决定后续操作。
 
 ## 用 CLI 从执行机或 CI 发布
 
-CI 只需安装 0.3.10 发行包并能访问服务。由 CI 密钥管理器设置 `FLYDB_TEAM_TOKEN` 为发布账号的个人访问凭据。工作台「Agent / MCP / CLI 接入」的 CLI 标签可复制当前服务、项目和环境。以下示例使用 `jq` 读取 CLI 的单行 JSON。
+在 CI 执行机安装发行包并确认能访问服务器。由 CI 密钥管理器向 `FLYDB_TEAM_TOKEN` 注入发布账号的访问凭据。工作台「Agent / MCP / CLI 接入」的 CLI 标签可复制当前服务地址、项目和环境。以下示例使用 `jq` 读取 CLI 的单行 JSON。
 
 ```bash
 set -eu
@@ -191,7 +280,7 @@ bin/flydb --json remote wait "$task" --timeout 900
 
 使用支持 Streamable HTTP 的 MCP 客户端连接 `https://flydb.example.internal/mcp`，由宿主注入个人 `Authorization: Bearer …` 或通过已认证的团队网关。此入口支持 2025-11-25 版协议，部署不需要启动 Node 适配器。命令行配套的 stdio Adapter 继续用于本机文件工作流。
 
-本机直连地址为 `http://127.0.0.1:<服务端口>/mcp`。此实现采用无会话模式，POST 请求返回 JSON，已接受的通知返回 202。客户端尝试用 GET 打开独立 SSE 流时会收到 405。长任务通过 `flydb_task` 查询进度和结果。[Streamable HTTP 传输规范](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports#streamable-http)
+直连地址为 `http://<监听 IP>:<服务端口>/mcp`，客户端需支持连接 HTTP 地址。此实现采用无会话模式，POST 请求返回 JSON，已接受的通知返回 202。客户端尝试用 GET 打开独立 SSE 流时会收到 405。长任务通过 `flydb_task` 查询进度和结果。[Streamable HTTP 传输规范](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports#streamable-http)
 
 | 工具 | 参数 | 返回 |
 |---|---|---|
@@ -200,6 +289,26 @@ bin/flydb --json remote wait "$task" --timeout 900
 | `flydb_task` | `taskId` | 状态、实际进度、完整计划或核验结果 |
 | `flydb_apply` | 成功预演的 `reference`、布尔值 `confirmed: true` | 该预演唯一的执行任务。仅具有执行权限的预演发起者可提交 |
 | `flydb_tasks` | `project, environment` | 该环境最近 50 条任务 |
+
+## 常见问题
+
+| 现象 | 如何处理 |
+|---|---|
+| 启动报「无法读取清单」 | 用 `ls -l` 核对传入的路径和文件权限。相对路径按解压目录解析，生产部署可以直接传清单的绝对路径。 |
+| 启动报凭据缺失或长度不足 | 查看错误指出的 `users.<账号>.tokenEnv` 或 `gatewayTokenEnv`。清单填写变量名，实际密钥至少 32 个字符。用 systemd 时从服务的启动环境注入，终端执行 `export` 只作用于从该终端启动的进程。 |
+| 自己在服务器上能打开，同事访问不到 | 核对实际监听地址、服务器防火墙和同事所在网段。使用 `--bind` 监听服务器的具体 IPv4 地址，或配置 HTTPS 反向代理。 |
+| 改了 `.conf`，页面数值或任务表现没变 | 到「连接与配置」确认当前连接别名及该键的「来源」。允许覆盖的发布参数优先使用环境覆盖。移除覆盖后恢复继承。新任务读取最新文件，旧预演需要重新生成。 |
+| 设置了 `auto`，仍提示只使用本地驱动 | 查看 `flydb.offline`。如需联网下载缺失驱动，在当前连接文件设置 `flydb.driver-download=auto` 和 `flydb.offline=false`，再重新校验。在线版优先使用文件声明，文件未声明时再读取服务环境变量，默认下载策略为 `never`。仓库和镜像来自执行机的 Maven settings。 |
+| 管理员打开旧刷新或预演记录时被拒绝 | 升级到 0.3.11，再在原环境、原版本重新刷新或预演以生成新记录。 |
+
+## Web 接口
+
+<details>
+<summary>查看请求字段与并发更新规则</summary>
+
+新建环境用 `POST /team/createEnvironment`，传 `project`、`environment`、`url` 及可选的 `user`、`password` 或 `passwordEnv`。已有项目还需 `accessFrom`。复制时先用 `environmentTemplate` 传来源的 `project`、`environment` 与 `config` 读取脱敏快照，再用 `template` 提交这三个标识、快照的 `revision` 与可选的 `inherit`。发布参数和占位符差异放到 `optionEdits`。来源已变更时返回 409。
+
+环境管理接口为 `POST /team/renameEnvironment`、`POST /team/removeEnvironment` 和 `POST /team/restoreEnvironment`。传 `project`、`environment` 和目录返回的 `environmentRevision`（请求字段为 `revision`）。改名附 `newEnvironment` 或 `displayName`，删除附 `confirmed: true`。更新冲突时刷新目录后重试。
 
 原文由 Web 的 `configFile` 按项目、环境与当前连接别名 `expectedConfig` 读取。`saveConfigFile` 另接收原文版本 `revision` 与完整 `content`。文件路径由服务端解析。这两个操作仅在明确打开或保存原文时使用。
 
@@ -212,3 +321,5 @@ Web 使用同名动作的 JSON 接口 `POST /team/<动作>`（例如 `/team/prev
 文件操作使用当前草稿的 `revision`。首次保存或删除时可附 `base`（版本名或空字符串）以同时建立草稿。已有草稿时，替换还需传 `replaceDraft: true`。`saveFile` 的 `path` 为目标路径，改名时附 `originalPath`。纯改名可省略 `text`，也可同时提交 SQL 内容。
 
 工作台调用 `duplicateProject` 或 `duplicateEnvironment` 时传入源 `project`、`environment` 和新标识 `name`；后者可附已登记的 `config`。返回新环境坐标。`organize` 接受从目录读取的 `groupRevision` 作为 `revision`，过期后需重新加载目录。`history` 支持可选环境坐标、搜索词 `search` 和上一页返回的游标（以 `before` 传入）。`suggestScript` 根据当前草稿或指定版本内的文件名返回建议，不产生草稿写入。
+
+</details>

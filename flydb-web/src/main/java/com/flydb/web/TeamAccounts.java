@@ -142,22 +142,22 @@ final class TeamAccounts {
         catch (GeneralSecurityException ex) { throw new IllegalStateException(ex); }
     }
 
-    synchronized ObjectNode users(Set<String> scopes) {
+    synchronized ObjectNode users(Set<String> scopes, java.util.function.UnaryOperator<String> currentScope) {
         ObjectNode result = StateJson.object();
         Set<String> names = catalog.declaredNames();
         records.fieldNames().forEachRemaining(names::add);
         ArrayNode list = result.putArray("users"), roots = result.putArray("scopes");
-        for (String scope : scopes) if (scope.equals(catalog.root(scope))) roots.add(scope);
+        for (String scope : scopes) if (scope.equals(catalog.root(scope))) roots.add(currentScope.apply(scope));
         for (String name : names) {
             JsonNode row = record(name);
             if (row.path("declared").asBoolean() && !catalog.declared(name)) continue;
             ObjectNode user = list.addObject().put("username", name.startsWith("@") ? name.substring(1) : name).put("disabled", row.path("disabled").asBoolean())
                     .put("manager", catalog.canManageUsers(name)).put("revision", row.path("revision").asText("none"));
             ObjectNode grants = user.putObject("grants");
-            for (JsonNode root : roots) {
-                String scope = root.asText();
+            for (String scope : scopes) {
+                if (!scope.equals(catalog.root(scope))) continue;
                 String grant = catalog.grant(name, scope);
-                if (!grant.isEmpty()) grants.put(scope, grant);
+                if (!grant.isEmpty()) grants.put(currentScope.apply(scope), grant);
             }
         }
         return result;

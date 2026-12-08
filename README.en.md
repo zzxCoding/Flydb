@@ -13,7 +13,7 @@ English | [中文](./README.md)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](./LICENSE)
 ![Java 8+](https://img.shields.io/badge/Java-8%2B-blue)
 
-[Website & demo](https://flydb.zzxcoding.dev) · [Download](https://github.com/zzxCoding/Flydb/releases/latest) · [Local workbench](./docs/getting-started/web.en.md) · [Team setup (Chinese)](./docs/getting-started/team-service.md) · [Agent setup](./flydb-skills/README.md) · [Documentation](./docs/getting-started/README.md)
+[Website & demo](https://flydb.zzxcoding.dev) · [Download](https://github.com/zzxCoding/Flydb/releases/latest) · [Local workbench](./docs/getting-started/web.en.md) · [Online service guide (Chinese)](./docs/getting-started/team-service.md) · [Agent setup](./flydb-skills/README.md) · [Documentation](./docs/getting-started/README.md)
 
 Flydb is an open-source tool for versioned database migrations. Review and run changes in the local workbench, or self-host the team service to grant access by environment and track changes submitted from the web, CI or an AI agent. Both modes use the same migration engine.
 
@@ -38,7 +38,7 @@ Flydb supports MySQL, PostgreSQL, Oracle, OceanBase, TiDB, DM8, KingbaseES and o
 Download the ZIP from [Releases](https://github.com/zzxCoding/Flydb/releases/latest), extract it and run:
 
 ```bash
-cd flydb-cli-0.3.10
+cd flydb-cli-0.3.11
 bin/flydb web
 ```
 
@@ -72,14 +72,14 @@ bin/flydb info
 
 </details>
 
-## Self-host team releases with `flydb serve`
+## Self-host the online service
 
 ![Flydb Online Service showing project environments, a versioned SQL artifact and its SHA-256 checksum control](./docs/assets/flydb-team-workbench.en.png)
 *Flydb 0.3.10 Online Service. The project, database addresses and SQL shown are demo data.*
 
 Run the team service on a host that can connect to your target databases. Upload a SQL ZIP or edit a shared draft in the web UI, then publish a version pinned by its digest. Grant view, execute or manage access by environment and review the target, artifact digest and SQL plan before applying changes.
 
-In CI, use `flydb remote` to upload, preview, apply and wait for verification. MCP-capable agents can connect to the same service. The web, remote CLI and remote MCP can open the same task report, subject to permissions. Keep organizational approvals in your existing CI or release platform. See the [team setup guide](./docs/getting-started/team-service.md) (in Chinese) for accounts, JDBC drivers and HTTPS reverse proxy setup.
+In CI, use `flydb remote` to upload, preview, apply and wait for verification. MCP-capable agents can connect to the same service. The web, remote CLI and remote MCP can open the same task report, subject to permissions. Keep organizational approvals in your existing CI or release platform. See the [online service guide](./docs/getting-started/team-service.md) (in Chinese) for first-time setup, the Linux service script, LAN access and upgrades.
 
 ## One migration engine across every entry point
 
@@ -154,7 +154,7 @@ Plain Java applications depend on `flydb-core`:
 <dependency>
   <groupId>io.github.zzxcoding</groupId>
   <artifactId>flydb-core</artifactId>
-  <version>0.3.10</version>
+  <version>0.3.11</version>
 </dependency>
 ```
 
@@ -165,13 +165,13 @@ Spring Boot applications pick the matching starter; it runs `migrate` during con
 <dependency>
   <groupId>io.github.zzxcoding</groupId>
   <artifactId>flydb-spring-boot-3-starter</artifactId>
-  <version>0.3.10</version>
+  <version>0.3.11</version>
 </dependency>
 <!-- Spring Boot 2.7 / Java 8 -->
 <dependency>
   <groupId>io.github.zzxcoding</groupId>
   <artifactId>flydb-spring-boot-2-starter</artifactId>
-  <version>0.3.10</version>
+  <version>0.3.11</version>
 </dependency>
 ```
 
@@ -215,7 +215,7 @@ The full reactor, including the Boot 3 modules, is built with Java 17; the Boot 
 ./mvnw verify
 ```
 
-The CLI distribution is generated at `flydb-cli/target/flydb-cli-0.3.10.zip`. The core module enforces an 80% JaCoCo line-coverage gate and zero non-test runtime dependencies via Maven Enforcer.
+The CLI distribution is generated at `flydb-cli/target/flydb-cli-0.3.11.zip`. The core module enforces an 80% JaCoCo line-coverage gate and zero non-test runtime dependencies via Maven Enforcer.
 
 Database integration contracts are skipped by default. Set `-Pmysql`/`-Ppostgresql` and `-Dflydb.integration.database=<dialect>` explicitly to start temporary databases and run the selected tests. The full matrix runs in `.github/workflows/ci.yml`.
 

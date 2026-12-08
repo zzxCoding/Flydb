@@ -101,7 +101,8 @@ async function save() {
 
 <template>
   <NModal :show="true" :mask-closable="false" :close-on-esc="!busy" @update:show="show => { if (!show && !busy) emit('close') }">
-    <section class="dialog-surface environment-dialog" role="dialog" aria-modal="true" aria-labelledby="create-online-environment">
+    <!-- 弹窗的焦点组件通过 div 根节点定位内容并限制键盘焦点。 -->
+    <div class="dialog-surface environment-dialog" role="dialog" aria-modal="true" aria-labelledby="create-online-environment">
       <form class="profile-dialog" @submit.prevent="save">
         <header class="dialog-header"><h2 id="create-online-environment">{{ tr('新建环境', 'New environment') }}</h2></header>
         <div class="profile-dialog-body">
@@ -165,7 +166,7 @@ async function save() {
         <footer class="dialog-actions"><span v-if="copying && template" class="muted" role="status">{{ t('copyEdits',{count}) }}</span><button type="button" class="button" :disabled="busy" @click="emit('close')">{{ t('cancel') }}</button>
           <button class="button primary" :disabled="busy || loading || (copying && !template)">{{ tr('创建环境','Create environment') }}</button></footer>
       </form>
-    </section>
+    </div>
   </NModal>
 </template>
 <style scoped>

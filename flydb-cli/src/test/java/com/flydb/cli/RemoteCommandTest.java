@@ -15,6 +15,16 @@ import static org.assertj.core.api.Assertions.*;
 class RemoteCommandTest {
     @TempDir Path dir;
 
+    @Test void remoteHttpRequiresExplicitOptInOffLoopback() {
+        String address = "http://192.0.2.10:8822";
+        assertThatThrownBy(() -> new RemoteClient(address, "fixture-client", false))
+                .hasMessageContaining("--allow-http");
+        assertThatCode(() -> new RemoteClient(address, "fixture-client", true)).doesNotThrowAnyException();
+        assertThatCode(() -> new RemoteClient("http://127.0.0.1:8822", "fixture-client", false)).doesNotThrowAnyException();
+        assertThatThrownBy(() -> new RemoteClient("http://user@192.0.2.10:8822", "fixture-client", true))
+                .hasMessageContaining("有效的在线服务地址");
+    }
+
     @Test void remoteCommandsPreserveConfirmationAndCiExitStatus() throws Exception {
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1",0),0);
         AtomicInteger writes = new AtomicInteger();

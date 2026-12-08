@@ -22,7 +22,7 @@ final class TeamSettings {
             "flydb.repeatable-migration-prefix", "flydb.undo-migration-prefix", "flydb.sql-migration-separator",
             "flydb.sql-migration-suffix", "flydb.lock-timeout-seconds", "flydb.batch-size");
     private static final List<String> PUBLIC_CONNECTION = Arrays.asList("flydb.url", "flydb.user", "flydb.driver",
-            "flydb.database-type", "flydb.offline", "flydb.clean-disabled");
+            "flydb.database-type", "flydb.driver-download", "flydb.offline", "flydb.clean-disabled");
     private final Path file;
     private final ConfigurationService configs;
     private final TeamCatalog catalog;
@@ -110,9 +110,19 @@ final class TeamSettings {
                 }
             }
         }
-        // 制品目录与发布策略在提交任务时生效，页面显示团队发布的实际语义。
-        sources.put("flydb.locations", "RELEASE").put("flydb.driver-download", "TEAM_POLICY").put("flydb.validate-on-migrate", "TEAM_POLICY");
-        effective.put("flydb.driver-download", "never").put("flydb.validate-on-migrate", "true");
+        // 驱动解析在离线模式下跳过远程仓库，页面显示实际结果和阻止下载的来源。
+        defaults.put("flydb.driver-download", "never");
+        boolean offline = config.offline();
+        effective.put("flydb.offline", Boolean.toString(offline));
+        String download = config.driverDownload();
+        if ("auto".equalsIgnoreCase(download) || "never".equalsIgnoreCase(download))
+            effective.put("flydb.driver-download", download.toLowerCase(Locale.ROOT));
+        if (offline && "auto".equalsIgnoreCase(download)) {
+            effective.put("flydb.driver-download", "never");
+            sources.put("flydb.driver-download", "OFFLINE_MODE");
+        }
+        sources.put("flydb.locations", "RELEASE").put("flydb.validate-on-migrate", "TEAM_POLICY");
+        effective.put("flydb.validate-on-migrate", "true");
         for (String key : Arrays.asList("target", "table", "encoding")) result.set(key, StateJson.redact(result.get(key), secrets));
         return result;
     }

@@ -10,7 +10,7 @@ import java.nio.file.*;
 import java.util.*;
 import java.util.concurrent.*;
 
-/** 共享服务仅监听回环地址，远程接入通过受信的 HTTPS 反向代理。 */
+/** 在线服务以监听地址和配置的 HTTPS 源校验请求来源。 */
 public final class TeamServer implements AutoCloseable {
     private final HttpServer server;
     private final TeamCatalog catalog;
@@ -27,6 +27,12 @@ public final class TeamServer implements AutoCloseable {
     private boolean closed;
 
     public TeamServer(Path file, Path state, Path installation, Map<String, String> env, int port, String version) throws IOException {
+        this(file, state, installation, env, "127.0.0.1", port, version);
+    }
+
+    public TeamServer(Path file, Path state, Path installation, Map<String, String> env,
+                      String bind, int port, String version) throws IOException {
+        InetSocketAddress listener = listener(bind, port);
         catalog = new TeamCatalog(file, env);
         Files.createDirectories(state); StateJson.restrict(state, true);
         lockChannel = FileChannel.open(state.resolve("team.lock"), StandardOpenOption.CREATE, StandardOpenOption.WRITE);
@@ -35,20 +41,36 @@ public final class TeamServer implements AutoCloseable {
             if (lock == null) throw new IOException("共享状态目录已有服务实例");
             service = new TeamService(catalog, state, installation, env);
             mcp = new TeamMcp(catalog, service, version);
-            server = HttpServer.create(new InetSocketAddress("127.0.0.1", port), 32);
+            server = HttpServer.create(listener, 32);
             server.setExecutor(http); server.createContext("/", this::handle);
         } catch (IOException | RuntimeException e) { lockChannel.close(); throw e; }
     }
+
+    private static InetSocketAddress listener(String bind, int port) throws IOException {
+        // 固定为具体 IPv4 地址，浏览器和 MCP 的 Host 都可用实际监听地址核对。
+        String octet = "(?:0|[1-9][0-9]{0,2})";
+        if (!bind.matches(octet + "(?:\\." + octet + "){3}") || "0.0.0.0".equals(bind))
+            throw new IOException("--bind 请填写服务器网卡的具体 IPv4 地址，例如 192.168.1.86");
+        try {
+            return new InetSocketAddress(InetAddress.getByName(bind), port);
+        } catch (UnknownHostException e) {
+            throw new IOException("--bind 指定的 IPv4 地址无效", e);
+        }
+    }
+
     public void start() { server.start(); }
-    public String origin() { return "http://127.0.0.1:" + server.getAddress().getPort(); }
+    public String origin() {
+        InetSocketAddress listener = server.getAddress();
+        return "http://" + listener.getAddress().getHostAddress() + ":" + listener.getPort();
+    }
     public void await() throws InterruptedException { stopped.await(); }
     private void handle(HttpExchange exchange) throws IOException {
         try {
             Headers requestHeaders = exchange.getRequestHeaders();
             String origin = requestHeaders.getFirst("Origin"), host = requestHeaders.getFirst("Host");
-            String local = origin(), external = catalog.publicOrigin;
-            if (!(local.equals("http://" + host) || (!external.isEmpty() && external.equals("https://" + host)))
-                    || (origin != null && !origin.equals(local) && (external.isEmpty() || !origin.equals(external)))
+            String listenerOrigin = origin(), publicOrigin = catalog.publicOrigin;
+            if (!(listenerOrigin.equals("http://" + host) || (!publicOrigin.isEmpty() && publicOrigin.equals("https://" + host)))
+                    || (origin != null && !origin.equals(listenerOrigin) && (publicOrigin.isEmpty() || !origin.equals(publicOrigin)))
                     || "cross-site".equals(requestHeaders.getFirst("Sec-Fetch-Site"))) throw new WebException(403, "ORIGIN", "来源不匹配");
             Headers headers = exchange.getResponseHeaders();
             headers.set("Cache-Control", "no-store"); headers.set("X-Content-Type-Options", "nosniff");
@@ -62,7 +84,7 @@ public final class TeamServer implements AutoCloseable {
             boolean login = path.equals("/team/login") || path.equals("/team/register"), logout = path.equals("/team/logout");
             boolean accounts = path.matches("/team/(myTokens|createToken|revokeToken|users|updateUser)");
             boolean upload = path.matches("/team/upload/[A-Za-z0-9_.-]{1,64}/[A-Za-z0-9_.-]{1,64}");
-            if (!protocol && !accounts && !login && !logout && !upload && !path.matches("/team/(catalog|environmentTemplate|createEnvironment|suggestScript|organize|duplicateProject|duplicateEnvironment|history|preview|apply|task|tasks|settings|inspect|configure|saveSettings|configFile|saveConfigFile|validate|undoPreview|undoApply|prepareMaintenance|runMaintenance|releaseFiles|releaseFile|draft|beginDraft|draftFile|saveFile|deleteFile|publish|removeRelease)"))
+            if (!protocol && !accounts && !login && !logout && !upload && !path.matches("/team/(catalog|environmentTemplate|createEnvironment|renameEnvironment|removeEnvironment|restoreEnvironment|suggestScript|organize|duplicateProject|duplicateEnvironment|history|preview|apply|task|tasks|settings|inspect|configure|saveSettings|configFile|saveConfigFile|validate|undoPreview|undoApply|prepareMaintenance|runMaintenance|releaseFiles|releaseFile|draft|beginDraft|draftFile|saveFile|deleteFile|publish|removeRelease)"))
                 throw new WebException(404, "NOT_FOUND", "未知共享服务入口");
             if (!"POST".equals(exchange.getRequestMethod())) {
                 headers.set("Allow", "POST"); throw new WebException(405, "METHOD", "请使用 POST");

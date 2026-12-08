@@ -275,11 +275,11 @@ public final class FlydbCli {
         String env(String key) { return FlydbCli.this.environment.get(key); }
         Path workingDirectory() { return FlydbCli.this.workingDirectory; }
 
-        int serve(Path catalog, Path state, int port) throws Exception {
+        int serve(Path catalog, Path state, String bind, int port) throws Exception {
             if (json) throw new FlydbException(ErrorCode.MISSING_REQUIRED_CONFIG, "serve 是持续运行的共享执行服务，不支持 --json");
             Path directory = state == null ? Paths.get(System.getProperty("user.home"), ".flydb", "team") : workingDirectory.resolve(state);
             try (com.flydb.web.TeamServer server = new com.flydb.web.TeamServer(workingDirectory.resolve(catalog),
-                    directory.toAbsolutePath().normalize(), installDirectory, environment, port, version())) {
+                    directory.toAbsolutePath().normalize(), installDirectory, environment, bind, port, version())) {
                 server.start();
                 Thread shutdown = new Thread(server::close, "flydb-team-shutdown");
                 Runtime.getRuntime().addShutdownHook(shutdown);
@@ -681,8 +681,9 @@ public final class FlydbCli {
         @ParentCommand RootCommand root;
         @Option(names = "--catalog", required = true, description = "服务器管理的项目、制品与环境授权清单") Path catalog;
         @Option(names = "--state-dir", description = "共享服务独立的状态目录") Path state;
-        @Option(names = "--port", defaultValue = "8822", description = "反向代理上游端口，0 自动选择") int port;
-        @Override public Integer call() throws Exception { return root.serve(catalog,state,port); }
+        @Option(names = "--bind", defaultValue = "127.0.0.1", description = "监听的服务器 IPv4 地址，默认只在本机开放") String bind;
+        @Option(names = "--port", defaultValue = "8822", description = "监听端口，0 自动选择") int port;
+        @Override public Integer call() throws Exception { return root.serve(catalog, state, bind, port); }
     }
 
     @Command(name = "version", mixinStandardHelpOptions = true,
@@ -804,7 +805,7 @@ public final class FlydbCli {
     private static String version() {
         Package pkg = FlydbCli.class.getPackage();
         String implementation = pkg == null ? null : pkg.getImplementationVersion();
-        return implementation != null ? implementation : "0.3.10";
+        return implementation != null ? implementation : "0.3.11";
     }
 
     private static Path detectInstallDirectory() {

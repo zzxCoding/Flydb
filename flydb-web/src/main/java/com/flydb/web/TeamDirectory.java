@@ -1,6 +1,7 @@
 package com.flydb.web;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.flydb.runtime.state.StateJson;
 import com.flydb.runtime.config.ConfigurationDocument;
@@ -15,8 +16,9 @@ final class TeamDirectory {
     private final TeamCatalog catalog;
     private final TeamSettings settings;
     private final ReleaseArchive archives;
-    private final Path state, file;
+    private final Path state, file, metadataFile;
     private ObjectNode copies;
+    private volatile ObjectNode metadata;
     private volatile Map<String, TeamReleaseWorkspace> workspaces;
 
     TeamDirectory(TeamCatalog catalog, TeamSettings settings, Path state) throws IOException {
@@ -26,6 +28,8 @@ final class TeamDirectory {
         archives = new ReleaseArchive(state);
         file = state.resolve("copies.json");
         copies = Files.exists(file) ? StateJson.read(file) : StateJson.object();
+        metadataFile = state.resolve("environment-directory.json");
+        metadata = Files.exists(metadataFile) ? StateJson.read(metadataFile) : StateJson.object();
         Map<String, TeamReleaseWorkspace> initial = new LinkedHashMap<>();
         for (Iterator<String> it = catalog.projects.fieldNames(); it.hasNext();) {
             String p = it.next();
@@ -51,8 +55,99 @@ final class TeamDirectory {
     }
     Set<String> scopes() { return Collections.unmodifiableSet(workspaces.keySet()); }
     TeamReleaseWorkspace workspace(String scope) { return workspaces.get(scope); }
+    boolean removed(String scope) { return metadata.path(scope).path("removed").asBoolean(); }
+    void requireAvailable(String scope) {
+        if (!workspaces.containsKey(scope)) throw new WebException(404, "NOT_FOUND", "环境不存在");
+        if (removed(scope)) throw new WebException(410, "ENVIRONMENT_REMOVED", "环境已删除，请从已删除环境恢复后再操作");
+    }
+    String displayName(String scope) { return metadata.path(scope).path("displayName").asText(""); }
+    String revision(String scope) { return metadata.path(scope).path("revision").asText("none"); }
+    String identifier(String scope) {
+        return metadata.path(scope).path("identifier").asText(scope.substring(scope.indexOf('/') + 1));
+    }
+    String currentScope(String scope) {
+        int separator = scope.indexOf('/');
+        return separator < 0 ? scope : scope.substring(0, separator + 1) + identifier(scope);
+    }
+    String resolveScope(String requested) {
+        if (workspaces.containsKey(requested)) return requested;
+        String[] parts = requested.split("/", 2);
+        if (parts.length == 2) {
+            for (String scope : scopes()) {
+                if (scope.startsWith(parts[0] + "/") && names(scope).contains(parts[1])) return scope;
+            }
+        }
+        return requested;
+    }
+    Set<String> names(String scope) {
+        JsonNode entry = metadata.path(scope);
+        Set<String> result = new LinkedHashSet<>();
+        String original = scope.substring(scope.indexOf('/') + 1);
+        result.add(original);
+        result.add(entry.path("identifier").asText(original));
+        for (JsonNode alias : entry.path("previousIdentifiers")) result.add(alias.asText());
+        return result;
+    }
+    private boolean matchesName(String scope, String candidate) {
+        return names(scope).stream().anyMatch(candidate::equalsIgnoreCase);
+    }
+
+    ObjectNode updateEnvironment(String scope, String action, ObjectNode input) throws IOException {
+        if (!workspaces.containsKey(scope)) throw new WebException(404, "NOT_FOUND", "环境不存在");
+        if (!revision(scope).equals(TeamCatalog.required(input, "revision")))
+            throw new WebException(409, "ENVIRONMENT_CHANGED", "环境已被修改，请刷新后再操作");
+        ObjectNode next = metadata.deepCopy();
+        ObjectNode entry = next.with(scope);
+        switch (action) {
+            case "renameEnvironment":
+                requireAvailable(scope);
+                if (!input.has("displayName") && !input.has("newEnvironment")) throw TeamCatalog.invalid("请选择要修改的名称或标识");
+                if (input.has("displayName")) {
+                    String name = field(input, "displayName").trim();
+                    if (name.length() > 80 || name.chars().anyMatch(Character::isISOControl))
+                        throw TeamCatalog.invalid("显示名称最多 80 个字符");
+                    entry.put("displayName", name);
+                }
+                if (input.has("newEnvironment")) changeIdentifier(scope, entry, input);
+                break;
+            case "removeEnvironment":
+                if (!input.path("confirmed").isBoolean() || !input.path("confirmed").booleanValue())
+                    throw TeamCatalog.invalid("请核对环境并确认删除");
+                entry.put("removed", true);
+                break;
+            case "restoreEnvironment":
+                entry.remove("removed");
+                break;
+            default:
+                throw TeamCatalog.invalid("未知环境管理操作");
+        }
+        entry.put("revision", UUID.randomUUID().toString());
+        if (StateJson.MAPPER.writeValueAsBytes(next).length > 8 * 1024 * 1024)
+            throw TeamCatalog.invalid("在线环境目录过大");
+        // 名称和可见性单独持久化，保留连接、授权、发布目录以及历史使用的环境标识。
+        StateJson.write(metadataFile, next);
+        metadata = next;
+        return entry.deepCopy().put("project", scope.substring(0, scope.indexOf('/'))).put("environment", identifier(scope));
+    }
+
+    private void changeIdentifier(String scope, ObjectNode entry, ObjectNode input) {
+        String name = TeamCatalog.name(TeamCatalog.required(input, "newEnvironment"));
+        String project = scope.substring(0, scope.indexOf('/'));
+        for (String other : scopes()) {
+            if (!other.equals(scope) && other.startsWith(project + "/") && matchesName(other, name))
+                throw new WebException(409, "NAME_IN_USE", "环境标识已被使用，请换一个名称");
+        }
+        // 旧标识继续指向同一环境，防止旧流水线在标识复用后连接到另一数据库。
+        Set<String> previous = names(scope);
+        previous.remove(name);
+        entry.put("identifier", name);
+        ArrayNode aliases = entry.putArray("previousIdentifiers");
+        previous.forEach(aliases::add);
+    }
+
     boolean canCopyProject(String actor, String project) {
         for (String scope : scopes()) {
+            if (removed(scope)) continue;
             String[] parts = scope.split("/", 2);
             if (parts[0].equals(project) && catalog.role(actor, project, parts[1]) != TeamCatalog.Role.MANAGE) return false;
         }
@@ -66,15 +161,16 @@ final class TeamDirectory {
         String destination = whole ? name : project;
         for (String scope : scopes()) {
             String existing = scope.split("/", 2)[0];
-            if (whole ? existing.equalsIgnoreCase(name) : scope.equalsIgnoreCase(project + "/" + name))
+            if (whole ? existing.equalsIgnoreCase(name) : existing.equals(project) && matchesName(scope, name))
                 throw new WebException(409, "NAME_IN_USE", "该标识已被使用，请换一个名称");
         }
         ObjectNode next = copies.deepCopy();
         Map<String, TeamReleaseWorkspace> updated = new LinkedHashMap<>(workspaces);
         for (String scope : scopes()) {
+            if (removed(scope)) continue;
             String[] parts = scope.split("/", 2);
             if (!project.equals(parts[0]) || (!whole && !environment.equals(parts[1]))) continue;
-            String target = destination + "/" + (whole ? parts[1] : name);
+            String target = destination + "/" + (whole ? identifier(scope) : name);
             String alias = selected.path(scope).asText(catalog.copy(scope).path("config").asText("default"));
             if (!whole && input.has("config")) alias = TeamCatalog.name(TeamCatalog.required(input, "config"));
             JsonNode aliases = catalog.registered(scope).path("configs");
@@ -90,14 +186,16 @@ final class TeamDirectory {
             updated.put(target, copiedWorkspace(target, definition));
         }
         commit(next, updated);
-        return StateJson.object().put("project", destination).put("environment", whole ? environment : name);
+        return StateJson.object().put("project", destination).put("environment", whole ? identifier(project + "/" + environment) : name);
     }
 
     private ObjectNode templateProfile(String actor, JsonNode source) throws IOException {
         String project = TeamCatalog.name(TeamCatalog.required(source, "project"));
-        String environment = TeamCatalog.name(TeamCatalog.required(source, "environment"));
+        String scope = resolveScope(project + "/" + TeamCatalog.name(TeamCatalog.required(source, "environment")));
+        String environment = scope.substring(project.length() + 1);
         String alias = TeamCatalog.name(TeamCatalog.required(source, "config"));
         catalog.require(actor, project, environment, TeamCatalog.Role.MANAGE);
+        requireAvailable(project + "/" + environment);
         ObjectNode profile = settings.profile(project, environment, alias);
         // 复制的文件可能含凭据，沿用原文件编辑器对共用环境的权限检查。
         new TeamConfigFile(catalog, this).references(actor, Paths.get(profile.path("configPath").asText()).toRealPath());
@@ -113,7 +211,10 @@ final class TeamDirectory {
         boolean existingProject = false;
         for (String scope : scopes()) {
             String existing = scope.split("/", 2)[0];
-            if (scope.equalsIgnoreCase(target) || (existing.equalsIgnoreCase(project) && !existing.equals(project)))
+            boolean sameName = existing.equals(project) && matchesName(scope, environment);
+            if (sameName && removed(scope))
+                throw new WebException(409, "NAME_IN_USE", "相同标识的环境已删除，请从「已删除环境」恢复后再修改");
+            if (sameName || (existing.equalsIgnoreCase(project) && !existing.equals(project)))
                 throw new WebException(409, "NAME_IN_USE", "项目大小写不同或环境标识已被使用");
             if (existing.equals(project)) existingProject = true;
         }
@@ -121,8 +222,10 @@ final class TeamDirectory {
         String access = target;
         if (existingProject) {
             String source = TeamCatalog.name(TeamCatalog.required(input, "accessFrom"));
-            catalog.require(actor, project, source, TeamCatalog.Role.MANAGE);
-            access = catalog.root(project + "/" + source);
+            String scope = resolveScope(project + "/" + source);
+            catalog.require(actor, project, scope.substring(project.length() + 1), TeamCatalog.Role.MANAGE);
+            requireAvailable(scope);
+            access = catalog.root(scope);
         } else if (input.hasNonNull("accessFrom")) {
             throw TeamCatalog.invalid("新项目的第一个环境由创建人管理");
         }

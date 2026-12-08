@@ -1,6 +1,11 @@
-# 数据库上手指南
+# Flydb 上手指南
 
-需要用图形界面管理配置与迁移时，阅读[本机 GUI 指南](web.md)（[English](web.en.md)，待发布）。
+| 我想做什么 | 从这里开始 |
+|---|---|
+| 在自己电脑上看 SQL 和迁移记录 | [本机图形工作台](web.md) · [English](web.en.md) |
+| 在服务器上部署工作台供同事使用 | [在线服务版](team-service.md)，含后台启停、内网访问及升级 |
+| 让 CI 或 Agent 接入服务器 | [远程 CLI](team-service.md#用-cli-从执行机或-ci-发布) · [Streamable HTTP MCP](team-service.md#远程-mcp) |
+| 让 Agent 使用本机配置 | [本机 stdio MCP](mcp-adapter.md) |
 
 每个数据库页面只记录该 JDBC 家族的连接入口、驱动边界、权限和已知限制。Flydb 不捆绑任何厂商驱动；请按厂商许可和内部制品库规定获取驱动。
 
@@ -20,4 +25,4 @@
 | [达梦 DM8](dm8.md) | `dm` | 方言/元数据契约；真实实例需授权环境 |
 | [OceanBase-Oracle](oceanbase-oracle.md) | `oceanbase` | Oracle 家族方言；授权真实 Oracle 租户已通过端到端验证 |
 
-所有页面都假设已完成 [CLI 五分钟上手](../../README.md#五分钟上手)。
+使用前请先[下载并解压 CLI 发行包](../../README.md#一条命令打开-gui)。

@@ -91,4 +91,28 @@ class RunStoreTest {
         }
         assertThat(store.read(id).toString()).doesNotContain("placeholder-secret", "db-secret");
     }
+
+    @Test void keepsRunIdentifiersWhenTheyMatchSensitiveValues() throws Exception {
+        RunStore store = new RunStore(state);
+        String planId = "aaaaaaaa-0000-4000-8000-0123456789ab";
+        ObjectNode metadata = StateJson.object().put("project", "test").put("environment", "test")
+                .put("actor", "test-admin").put("release", "test-release").put("config", "test-config")
+                .put("target", "jdbc:mysql://localhost/test");
+        ObjectNode result = StateJson.object().put("planId", planId).put("sql", "SELECT 'test', 'aaaa'");
+        result.putObject("diagnostics").put("environment", "test");
+        String id;
+        try (RunStore.Writer writer = store.start(metadata, "test", "aaaa")) {
+            id = writer.id();
+            writer.finish("SUCCEEDED", result, "NOT_RUN");
+        }
+        ObjectNode run = store.read(id);
+        for (String key : new String[] {"project", "environment", "actor", "release", "config"}) {
+            assertThat(run.path(key)).as(key).isEqualTo(metadata.path(key));
+        }
+        assertThat(store.listSummaries(1, row -> "test".equals(row.path("environment").asText()))).hasSize(1);
+        assertThat(run.path("target").asText()).isEqualTo("jdbc:mysql://localhost/****");
+        assertThat(run.at("/result/planId").asText()).isEqualTo(planId);
+        assertThat(run.at("/result/sql").asText()).isEqualTo("SELECT '****', '****'");
+        assertThat(run.at("/result/diagnostics/environment").asText()).isEqualTo("****");
+    }
 }

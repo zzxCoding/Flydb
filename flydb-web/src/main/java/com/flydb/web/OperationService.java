@@ -67,10 +67,7 @@ final class OperationService implements AutoCloseable {
     private Map<String, String> options(ObjectNode input, String command, String directory, boolean shared) {
         Map<String, String> overrides = new HashMap<>();
         if (directory != null) overrides.put("flydb.locations", "filesystem:" + directory);
-        if (shared) {
-            overrides.put("flydb.driver-download", "never");
-            overrides.put("flydb.validate-on-migrate", "true");
-        }
+        if (shared) overrides.put("flydb.validate-on-migrate", "true");
         if (input.hasNonNull("password")) overrides.put("flydb.password", input.path("password").asText());
         if ("baseline".equals(command)) overrides.put("flydb.baseline-version", ProfileStore.required(input, "baselineVersion"));
         if (!shared && "clean".equals(command)) overrides.put("flydb.clean-disabled", "false");

@@ -29,6 +29,7 @@ function reviewReason(key: string) {
   const saved = props.snapshot
   if (!saved || saved.error) return ''
   const value = saved.effective[key]?.toLowerCase()
+  if (saved.sources[key] === 'OFFLINE_MODE') return t('teamDriverOffline')
   if (key === 'flydb.url' && !value) return t('catalogMissingUrl')
   if (key === 'flydb.clean-disabled' && value === 'false') return t('catalogCleanAllowed')
   if (key === 'flydb.validate-on-migrate' && value === 'false') return t('catalogValidateOff')

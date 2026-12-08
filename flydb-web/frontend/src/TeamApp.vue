@@ -21,10 +21,16 @@ import CopyAction from './components/CopyAction.vue'
 import OnlineAccounts from './components/OnlineAccounts.vue'
 import OnlineAccountMenu from './components/OnlineAccountMenu.vue'
 import OnlineTokens from './components/OnlineTokens.vue'
+import OnlineEnvironmentManager from './components/OnlineEnvironmentManager.vue'
 
-interface Environment {
+interface EnvironmentName {
   project: string
   environment: string
+  displayName?: string
+  environmentRevision?: string
+  previousIdentifiers?: string[]
+}
+interface Environment extends EnvironmentName {
   releases: string[]
   role: string
   config: string
@@ -36,6 +42,7 @@ interface Environment {
 interface Catalog {
   user: string
   environments: Environment[]
+  removedEnvironments?: EnvironmentName[]
   groups?: string[]
   groupRevision?: string
   canEditConfigFiles?: boolean
@@ -136,6 +143,8 @@ const scope = ref(''),
   tab = ref<Tab>('migrations'),
   sidebar = ref(false)
 const creating = ref(false)
+const environmentManager = ref<Environment | 'removed'>()
+const environmentMessage = ref('')
 const copying = ref<'project' | 'environment'>(), fromAllRuns = ref(false)
 const current = ref<Task>(),
   tasks = ref<Task[]>([]),
@@ -149,9 +158,9 @@ const snapshot = ref<Task>(),
   confirmed = ref(false),
   dirty = ref(false),
   editingBusy = ref(false)
-const env = computed(() => account.value?.environments.find((item) => id(item) === scope.value))
+const env = computed(() => account.value?.environments.find((item) => matchesScope(item, scope.value)))
 const profiles = computed(() => (account.value?.environments || []).map(e => ({
-  id: id(e), name: e.environment, group: e.group ?? e.project, environment: e.project + ' · ' + role(e.role),
+  id: id(e), name: e.displayName || e.environment, group: e.group ?? e.project, environment: e.project + ' · ' + role(e.role),
   configPath: id(e), workingDirectory: '',
 })))
 const sidebarRuns = computed(() => (account.value?.environments || []).filter(e => e.running)
@@ -174,7 +183,7 @@ const canApply = computed(
     current.value.status === 'SUCCEEDED' &&
     !!current.value.plan?.migrationCount &&
     current.value.actor === account.value?.user &&
-    env.value?.role !== 'view' &&
+    !!env.value && matchesScope(env.value, id(current.value)) && env.value.role !== 'view' &&
     current.value.config === env.value?.config &&
     (!current.value.settingsRevision || current.value.settingsRevision === settings.value?.snapshot?.revision) &&
     current.value.release === release.value,
@@ -212,8 +221,11 @@ let epoch = 0,
   settingsEpoch = 0,
   poll: ReturnType<typeof setInterval>,
   polling = false
-function id(e: Environment) {
+function id(e: EnvironmentName) {
   return e.project + '/' + e.environment
+}
+function matchesScope(e: EnvironmentName, key: string | null) {
+  return id(e) === key || e.previousIdentifiers?.some(alias => e.project + '/' + alias === key)
 }
 function locationLink(id: string) {
   return location.origin + location.pathname + '#task=' + id
@@ -269,6 +281,8 @@ function clearAccount() {
   entry.value = ''
   signInMode(false)
   creating.value = false
+  environmentManager.value = undefined
+  environmentMessage.value = ''
   copying.value = undefined
   fromAllRuns.value = false
   sourceAlias.value = ''
@@ -307,6 +321,7 @@ function nav(next: Tab) {
   if (next === 'settings' || next === 'advanced') void getSettings()
   sidebar.value = false
   error.value = ''
+  environmentMessage.value = ''
   setHash(next === 'migrations' ? '' : next)
 }
 function choose(e: Environment) {
@@ -386,8 +401,10 @@ watch(
   () => {
     sourceAlias.value = ''
     epoch++
-    detailEpoch++
-    current.value = undefined
+    if (!current.value || !env.value || !matchesScope(env.value, id(current.value))) {
+      detailEpoch++
+      current.value = undefined
+    }
     tasks.value = []
     confirmed.value = false
     dirty.value = false
@@ -422,7 +439,7 @@ async function login(manual = true) {
     account.value = await api<Catalog>('catalog')
     entry.value = ''
     const remembered = localStorage.getItem('flydb.team.scope.' + account.value.user)
-    const initial = account.value.environments.find(e => id(e) === remembered) || account.value.environments[0]
+    const initial = account.value.environments.find(e => matchesScope(e, remembered)) || account.value.environments[0]
     scope.value = initial ? id(initial) : ''
     if (!location.hash && env.value?.role === 'manage') nav('artifacts')
     else await route()
@@ -458,12 +475,13 @@ async function openTask(taskId: string, showInspection = false) {
   try {
     const task = await api<Task>('task', { taskId })
     if (n !== detailEpoch) return
-    scope.value = task.project + '/' + task.environment
-    const available = env.value?.releases.includes(task.release)
+    const destination = account.value?.environments.find(item => id(item) === id(task))
+    if (destination) scope.value = id(destination)
+    const available = destination?.releases.includes(task.release)
     if (available && release.value !== task.release) changeRelease(task.release)
     current.value = task
     confirmed.value = false
-    fromAllRuns.value = fromAllRuns.value || tab.value === 'allRuns'
+    fromAllRuns.value = fromAllRuns.value || tab.value === 'allRuns' || !destination
     tab.value = available && showInspection && task.command === 'inspect' ? 'migrations' : 'history'
     if (available && task.inspection && task.config === env.value?.config && (!task.settingsRevision || task.settingsRevision === settings.value?.snapshot?.revision)) {
       snapshot.value = task
@@ -584,14 +602,20 @@ async function refreshVersions() {
 function mergeCatalog(fresh: Catalog) {
   const local = account.value
   if (!local || fresh.user !== local.user) return
-  const changed = env.value && env.value.config !== fresh.environments.find(e => id(e) === scope.value)?.config
+  const selected = fresh.environments.find(e => matchesScope(e, scope.value))
+  const changed = env.value && env.value.config !== selected?.config
   local.canEditConfigFiles = fresh.canEditConfigFiles
   local.canManageUsers = fresh.canManageUsers
   local.personalToken = fresh.personalToken
   local.groups = fresh.groups
   local.groupRevision = fresh.groupRevision
   local.environments = fresh.environments
-  if (!env.value && local.environments.length) scope.value = id(local.environments[0]!)
+  local.removedEnvironments = fresh.removedEnvironments
+  // 继续使用管理员刚改过标识的环境，不跳到侧栏里的另一个数据库。
+  if (selected && scope.value !== id(selected) && !dirty.value && !editingBusy.value) scope.value = id(selected)
+  if (!env.value && !current.value && !dirty.value && !editingBusy.value) {
+    scope.value = local.environments.length ? id(local.environments[0]!) : ''
+  }
   if (env.value && !env.value.releases.includes(release.value) && !dirty.value && !editingBusy.value) {
     const next = env.value.releases[0] || ''
     if (release.value !== next) changeRelease(next, !!current.value)
@@ -611,6 +635,25 @@ function startCreate() {
   if (!permitted()) return
   sidebar.value = false
   creating.value = true
+}
+function manageEnvironment(selected: Environment | 'removed') {
+  if (!permitted()) return
+  sidebar.value = false
+  environmentMessage.value = ''
+  environmentManager.value = selected
+}
+async function environmentChanged(action: string) {
+  environmentManager.value = undefined
+  if (action === 'removeEnvironment') {
+    dirty.value = false
+    nav('migrations')
+  }
+  try {
+    await refreshVersions()
+    environmentMessage.value = action === 'removeEnvironment'
+      ? tr('环境已删除，可从左栏「已删除环境」恢复。','Environment deleted. You can restore it from the sidebar.')
+      : action === 'restoreEnvironment' ? tr('环境已恢复。','Environment restored.') : tr('环境信息已保存。','Environment saved.')
+  } catch (failure) { error.value = message(failure) }
 }
 async function openCreated(destination: {project: string; environment: string}) {
   copying.value = undefined
@@ -687,6 +730,9 @@ onBeforeUnmount(() => {
   </main>
   <div v-else class="workbench-shell">
     <OnlineCreateEnvironment v-if="creating" :selected="env" :environments="account.environments" :api="api" @created="openCreated" @close="creating = false" />
+    <OnlineEnvironmentManager v-if="environmentManager" :selected="environmentManager === 'removed' ? undefined : environmentManager"
+      :removed="account.removedEnvironments || []" :api="api" @close="environmentManager = undefined" @changed="environmentChanged"
+      @connection="environmentManager = undefined; nav('settings')" />
     <aside class="sidebar" :class="{ visible: sidebar }">
       <header class="sidebar-brand">
         <Brand /><button class="icon-button mobile-only" :aria-label="t('close')" @click="sidebar = false">
@@ -704,9 +750,12 @@ onBeforeUnmount(() => {
         <span v-else class="tab-count">{{ account.environments.length }}</span>
       </div>
       <ProfileSidebar online :profiles="profiles" :groups="account.groups || []" :runs="sidebarRuns"
-        :selected="['mcp', 'allRuns', 'users', 'tokens'].includes(tab) ? '' : scope" :state-directory="'online/' + account.user"
+        :selected="['mcp', 'allRuns', 'users', 'tokens'].includes(tab) || !env ? '' : id(env)" :state-directory="'online/' + account.user"
         :search-label="tr('搜索项目、环境或分组','Search projects, environments or groups')" :navigation-locked="busy || editingBusy"
         :organize-groups="organizeGroups" @choose="chooseScope" />
+      <button v-if="account.removedEnvironments?.length" class="all-runs-button" type="button" @click="manageEnvironment('removed')">
+        <Icon name="history" :size="17" />{{ tr('已删除环境', 'Deleted environments') }}
+      </button>
       <button class="all-runs-button" :class="{ accent: tab === 'allRuns' }" @click="nav('allRuns')">
         <Icon name="history" :size="17" />{{ t('allRuns') }}
       </button>
@@ -745,6 +794,7 @@ onBeforeUnmount(() => {
             <Icon name="close" />
           </button>
         </div>
+        <p v-if="environmentMessage" role="status" class="notice">{{ environmentMessage }}</p>
         <OnlineHistory v-if="tab === 'allRuns' || fromAllRuns" v-show="tab === 'allRuns'" :api="api" @open="openTask" />
         <OnlineAccounts v-if="tab === 'users' && account.canManageUsers" :api="api" />
         <OnlineTokens v-else-if="tab === 'tokens'" :api="api" @changed="refreshVersions" />
@@ -756,14 +806,14 @@ onBeforeUnmount(() => {
           :request="request"
           @tokens="nav('tokens')"
         />
-        <template v-else-if="env && tab !== 'allRuns'"
-          ><header class="profile-heading">
+        <template v-else-if="(env || (current && run)) && tab !== 'allRuns'"
+          ><header v-if="env && (!current || matchesScope(env, id(current)))" class="profile-heading">
             <div>
               <div class="profile-eyebrow">
                 <span class="eyebrow">{{ env.project }}</span
                 ><span class="role-pill">{{ role(env.role) }}</span>
               </div>
-              <h1>{{ env.environment }}</h1>
+              <h1>{{ env.displayName || env.environment }}</h1>
               <p class="profile-target">
                 <Icon name="database" :size="16" /><code>{{
                   settings?.target ||
@@ -778,13 +828,16 @@ onBeforeUnmount(() => {
               </p>
             </div>
             <div class="actions scope-actions">
+              <button v-if="env.role === 'manage'" class="button compact" :disabled="busy || editingBusy" @click="manageEnvironment(env)">
+                <Icon name="settings" :size="15" />{{ tr('管理环境', 'Manage environment') }}
+              </button>
               <button v-if="env.canCopyProject" class="button compact" :disabled="busy || editingBusy" @click="startCopy('project')"><Icon name="copy" :size="15" />{{ tr('复制项目','Copy project') }}</button>
               <button v-if="env.role === 'manage'" class="button compact" :disabled="busy || editingBusy" @click="startCopy('environment')">{{ tr('复制环境','Copy environment') }}</button>
               <CopyAction :text="handoff" :label="t('copyForAgent')" />
             </div>
             <OnlineCopy v-if="copying" :kind="copying" :source="env" :environments="account.environments" :target="settings?.target" :api="api" @close="copying = undefined" @created="openCreated" />
           </header>
-          <nav class="content-tabs" :aria-label="tr('环境工作区', 'Environment workspace')">
+          <nav v-if="env && (!current || matchesScope(env, id(current)))" class="content-tabs" :aria-label="tr('环境工作区', 'Environment workspace')">
             <button
               v-for="item in tabs"
               :key="item.key"
@@ -796,7 +849,7 @@ onBeforeUnmount(() => {
             </button>
           </nav>
           <TeamArtifacts
-            v-if="tab === 'artifacts'"
+            v-if="env && tab === 'artifacts'"
             :key="scope"
             :project="env.project"
             :environment="env.environment"
@@ -812,7 +865,7 @@ onBeforeUnmount(() => {
             @dirty="dirty = $event"
             @busy="editingBusy = $event"
           />
-          <section v-else-if="tab === 'settings'">
+          <section v-else-if="env && tab === 'settings'">
             <h2>{{ t('connection') }}</h2>
             <p v-if="settingsError" class="notice error">
               {{ settingsError }}<button class="text-button" @click="getSettings">{{ t('retry') }}</button>
@@ -839,7 +892,7 @@ onBeforeUnmount(() => {
             <p v-if="sourceAlias && sourceAlias !== env.config" class="notice warning">{{ tr('当前连接配置已切换，请返回表单后打开当前原文件。','The active profile changed. Return to the form to open the current file.') }}</p>
             <OnlineConfigFile v-if="sourceAlias && account.canEditConfigFiles && env.role === 'manage'" :key="scope + '/' + sourceAlias"
               :project="env.project" :environment="env.environment" :alias="sourceAlias" :api="api"
-              :known-keys="settings?.knownKeys || []" :defaults="settings?.defaults"
+              :known-keys="settings?.knownKeys || []" :defaults="settings?.defaults" :snapshot="settings?.snapshot"
               @dirty="dirty = $event" @busy="editingBusy = $event" @saved="sourceSaved" />
             <p v-if="!sourceAlias && settingsMessage && !dirty" role="status" class="notice">{{ settingsMessage }}</p>
             <OnlineSettings v-if="!sourceAlias && settings?.snapshot" :key="scope + '/' + settings.config"
@@ -847,14 +900,14 @@ onBeforeUnmount(() => {
               :editable-keys="settings.editableKeys" :manage="env.role === 'manage'" :busy="busy"
               @save="saveSettings" @dirty="dirty = $event" @reload="getSettings" />
           </section>
-          <section v-else-if="tab === 'advanced' && settingsError">
+          <section v-else-if="env && tab === 'advanced' && settingsError">
             <p role="alert" class="notice error">{{ settingsError }} <button class="text-button" @click="getSettings">{{ t('retry') }}</button></p>
           </section>
-          <OnlineMaintenance v-else-if="tab === 'advanced'" :key="scope" :project="env.project" :environment="env.environment"
+          <OnlineMaintenance v-else-if="env && tab === 'advanced'" :key="scope" :project="env.project" :environment="env.environment"
             :release="release" :releases="env.releases" :config="env.config" :revision="settings?.snapshot?.revision"
             :baseline="settings?.snapshot?.effective['flydb.baseline-version'] || '1'" :manage="env.role === 'manage'"
             :busy="busy || !settings" :api="api" @select="changeRelease" @run="act" @task="openTask" @busy="editingBusy = $event" />
-          <section v-else-if="tab === 'migrations'">
+          <section v-else-if="env && tab === 'migrations'">
             <div class="release-source">
               <div class="release-source-row">
                 <label class="inline-field"
@@ -931,6 +984,7 @@ onBeforeUnmount(() => {
               ><CopyAction :text="locationLink(current.id)" :label="tr('复制任务链接', 'Copy task link')" />
             </div>
             <div class="task-byline">
+              <span v-if="!env || !matchesScope(env, id(current))"><code>{{ id(current) }}</code></span>
               <span
                 >{{ tr('发起人', 'Requested by') }} <strong>{{ current.actor }}</strong></span
               ><span v-if="current.client">{{ current.client }}</span
@@ -965,7 +1019,7 @@ onBeforeUnmount(() => {
               </p>
             </details>
           </section>
-          <OnlineHistory v-if="tab === 'history' && !fromAllRuns" v-show="!current" :key="scope" :project="env.project" :environment="env.environment" :api="api" @open="openTask" />
+          <OnlineHistory v-if="env && tab === 'history' && !fromAllRuns" v-show="!current" :key="scope" :project="env.project" :environment="env.environment" :api="api" @open="openTask" />
         </template>
         <p v-else-if="!env && tab !== 'allRuns'" class="muted">
           {{ account.canEditConfigFiles ? tr('还没有可用环境。新建第一个环境，填写服务器要连接的数据库。', 'Create your first environment to register a database connection.') : tr('当前账号尚未分配环境。', 'No environments assigned to this account.') }}

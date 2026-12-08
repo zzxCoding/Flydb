@@ -24,6 +24,32 @@ class ConfigLoaderTest {
     Path temporaryDirectory;
 
     @Test
+    void onlineDriverSettingsPreferTheCurrentFileAndItsImports() throws Exception {
+        Path parent = temporaryDirectory.resolve("shared.conf");
+        Path file = temporaryDirectory.resolve("flydb.conf");
+        Files.write(parent, Collections.singletonList("flydb.driver-download=auto"));
+        Files.write(file, java.util.Arrays.asList("flydb.config-import=shared.conf", "flydb.offline=${env:DRIVER_OFFLINE}"));
+        Map<String, String> environment = new HashMap<>();
+        environment.put("FLYDB_DRIVER_DOWNLOAD", "never");
+        environment.put("FLYDB_OFFLINE", "false");
+        environment.put("DRIVER_OFFLINE", "true");
+        ConfigLoader loader = new ConfigLoader();
+        Map<String, String> empty = Collections.emptyMap();
+        CliConfiguration online = loader.loadOnline(file, temporaryDirectory, temporaryDirectory, environment, empty);
+        assertThat(online.driverDownload()).isEqualTo("auto");
+        assertThat(online.offline()).isTrue();
+        assertThat(online.sources().get("flydb.driver-download")).isEqualTo("IMPORTED_FILE");
+        assertThat(online.declaredAt().get("flydb.driver-download")).endsWith("shared.conf");
+        CliConfiguration local = loader.load(file, temporaryDirectory, temporaryDirectory, environment, empty);
+        assertThat(local.driverDownload()).isEqualTo("never");
+        assertThat(local.offline()).isFalse();
+        Files.write(file, new byte[0]);
+        assertThat(loader.loadOnline(file, temporaryDirectory, temporaryDirectory, empty, empty).driverDownload()).isEqualTo("never");
+        environment.put("FLYDB_DRIVER_DOWNLOAD", "auto");
+        assertThat(loader.loadOnline(file, temporaryDirectory, temporaryDirectory, environment, empty).driverDownload()).isEqualTo("auto");
+    }
+
+    @Test
     void importsProjectDefaultsBeforeApplyingEnvironmentDifferences() throws Exception {
         Path project = temporaryDirectory.resolve("project.conf");
         Path qa = temporaryDirectory.resolve("qa.conf");

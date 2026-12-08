@@ -26,13 +26,17 @@ const client = ref('Streamable HTTP'),
   error = ref(''),
   version = ref(''),
   tools = ref<Tool[]>([])
-const local = computed(() => ['127.0.0.1', 'localhost', '[::1]'].includes(new URL(props.endpoint).hostname))
+const address = computed(() => new URL(props.endpoint))
+const local = computed(() => ['127.0.0.1', 'localhost', '[::1]'].includes(address.value.hostname))
 const snippet = computed(() => {
   if (client.value === 'CLI') {
-    const lines = ['export FLYDB_SERVER_URL=' + new URL(props.endpoint).origin]
+    const lines = ['export FLYDB_SERVER_URL=' + address.value.origin]
+    const remote = address.value.protocol === 'http:' && !local.value
+      ? 'bin/flydb --json remote --allow-http'
+      : 'bin/flydb --json remote'
     if (props.scope) lines.push('export FLYDB_REMOTE_SCOPE=' + props.scope)
-    lines.push('bin/flydb --json remote catalog')
-    if (props.scope && props.release) lines.push('bin/flydb --json remote preview ' + props.release)
+    lines.push(remote + ' catalog')
+    if (props.scope && props.release) lines.push(remote + ' preview ' + props.release)
     return lines.join('\n')
   }
   if (client.value === 'Codex')
@@ -130,8 +134,8 @@ onMounted(check)
     <p v-if="local" class="muted small">
       {{
         tr(
-          '这个回环地址供同机客户端使用。其他机器上的 Agent 需要管理员配置的内网 HTTPS 地址。',
-          'This loopback URL works on this machine. Agents on other hosts need the team HTTPS endpoint.',
+          '这个地址供同机客户端使用。其他机器上的 Agent 需要服务器的内网直连地址或 HTTPS 地址。',
+          'This address works on this machine. Agents on other hosts need the server’s LAN address or HTTPS endpoint.',
         )
       }}
     </p>
@@ -158,7 +162,7 @@ onMounted(check)
             : tr('从已认证的团队网关连接。', 'Connect through your authenticated team gateway.') }}
         </p>
       </template>
-      <p v-else-if="client === 'CLI'" class="muted">{{ tr('在执行机或 CI 安装 0.3.10 发行包，由密钥管理器注入服务账号的 FLYDB_TEAM_TOKEN。以下命令只查询和预演。','Install the 0.3.10 CLI on your runner and inject FLYDB_TEAM_TOKEN from its secret store. These commands only read and preview.') }}</p>
+      <p v-else-if="client === 'CLI'" class="muted">{{ tr('在执行机或 CI 安装 Flydb CLI 发行包，由密钥管理器注入服务账号的 FLYDB_TEAM_TOKEN。以下命令只查询和预演。','Install the Flydb CLI on your runner and inject FLYDB_TEAM_TOKEN from its secret store. These commands only read and preview.') }}</p>
       <p v-else-if="client === 'Codex'" class="muted">
         {{
           personalToken

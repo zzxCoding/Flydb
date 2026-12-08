@@ -18,6 +18,7 @@ final class RemoteCommand implements Runnable {
     @Spec CommandSpec spec;
     @Option(names = "--server", scope = ScopeType.INHERIT, description = "服务根地址，默认取 FLYDB_SERVER_URL") String server;
     @Option(names = "--scope", scope = ScopeType.INHERIT, description = "项目/环境，默认取 FLYDB_REMOTE_SCOPE") String scope;
+    @Option(names = "--allow-http", scope = ScopeType.INHERIT, description = "允许连接可信内网的 HTTP 服务") boolean allowHttp;
 
     public void run() { spec.commandLine().usage(root.out()); }
 
@@ -32,7 +33,7 @@ final class RemoteCommand implements Runnable {
                     throw RemoteClient.invalid("remote 不使用本地数据库参数 " + key + "；预演请用 remote preview");
             }
         }
-        return new RemoteClient(server == null ? root.env("FLYDB_SERVER_URL") : server, root.env("FLYDB_TEAM_TOKEN"));
+        return new RemoteClient(server == null ? root.env("FLYDB_SERVER_URL") : server, root.env("FLYDB_TEAM_TOKEN"), allowHttp);
     }
 
     private ObjectNode target() {
@@ -71,6 +72,26 @@ final class RemoteCommand implements Runnable {
         if (access != null) data.put("accessFrom",access);
         if (variable != null) data.put("passwordEnv",variable);
         return output("create-environment",remote.post("createEnvironment",data),null,0);
+    }
+    @Command(name="rename-environment", description="修改当前环境的标识或显示名称")
+    int renameEnvironment(@Option(names="--id", description="新的环境标识") String identifier,
+            @Option(names="--display-name", description="显示名称，空字符串恢复默认") String displayName,
+            @Option(names="--revision", required=true, description="目录返回的 environmentRevision") String revision) throws IOException {
+        if (identifier == null && displayName == null) throw RemoteClient.invalid("请指定 --id 或 --display-name");
+        ObjectNode data = target().put("revision", revision);
+        if (identifier != null) data.put("newEnvironment", identifier);
+        if (displayName != null) data.put("displayName", displayName);
+        return post("renameEnvironment", data);
+    }
+    @Command(name="remove-environment", description="删除当前环境并保留连接、制品及历史")
+    int removeEnvironment(@Option(names="--revision", required=true) String revision,
+            @Option(names="--confirm", required=true) boolean confirmed) throws IOException {
+        if (!confirmed) throw RemoteClient.invalid("请核对环境并确认删除");
+        return post("removeEnvironment", target().put("revision", revision).put("confirmed", true));
+    }
+    @Command(name="restore-environment", description="恢复已删除环境")
+    int restoreEnvironment(@Option(names="--revision", required=true) String revision) throws IOException {
+        return post("restoreEnvironment", target().put("revision", revision));
     }
     @Command(name="draft", description="查看草稿及其修订号")
     int draft() throws IOException { return post("draft", target()); }

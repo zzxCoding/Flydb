@@ -15,12 +15,22 @@ import com.flydb.runtime.state.StateJson;
 final class ConfigurationService {
     private final Path installation;
     private final Map<String, String> environment;
+    private final boolean online;
     ConfigurationService(Path installation, Map<String, String> environment) {
-        this.installation = installation; this.environment = new HashMap<String, String>(environment);
+        this(installation, environment, false);
+    }
+    ConfigurationService(Path installation, Map<String, String> environment, boolean online) {
+        this.installation = installation;
+        this.environment = new HashMap<String, String>(environment);
+        this.online = online;
     }
     CliConfiguration load(ObjectNode profile, Map<String, String> overrides) {
-        return new ConfigLoader().load(Paths.get(profile.path("configPath").asText()),
-                Paths.get(profile.path("workingDirectory").asText()), installation, environment, withTeamOptions(profile, overrides));
+        ConfigLoader loader = new ConfigLoader();
+        Path file = Paths.get(profile.path("configPath").asText());
+        Path working = Paths.get(profile.path("workingDirectory").asText());
+        Map<String, String> values = withTeamOptions(profile, overrides);
+        return online ? loader.loadOnline(file, working, installation, environment, values)
+                : loader.load(file, working, installation, environment, values);
     }
     private Map<String, String> withTeamOptions(ObjectNode profile, Map<String, String> overrides) {
         if (!profile.has("teamOptions")) return overrides;

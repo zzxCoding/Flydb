@@ -10,6 +10,8 @@ CLI 参数 > FLYDB_* 环境变量 > 当前配置文件 > 导入的共享配置 >
 
 配置文件按以下顺序查找：`--config` 指定文件、当前目录 `flydb.conf`、CLI 安装目录 `conf/flydb.conf`。未知键会报 `FLYDB-4001`，不会静默忽略。
 
+自 0.3.11 起，在线版的 `flydb.driver-download` 与 `flydb.offline` 优先使用当前连接文件中的声明。文件未声明时读取环境变量，在线下载策略默认 `never`。联网补齐缺失驱动需同时满足 `flydb.driver-download=auto` 和 `flydb.offline=false`。[在线服务说明](../getting-started/team-service.md#常见问题)
+
 内置方言标识包括 `mysql`、`postgresql`、`oracle`、`dm`、`kingbasees`、`opengauss`、`oceanbase` 和 `tidb`；小众 JDBC 数据库通过 `DatabaseType` SPI 扩展。
 
 ## CLI / 配置文件

@@ -55,7 +55,7 @@
     </ciManagement>
 
     <properties>
-        <revision>0.3.10</revision>
+        <revision>0.3.11</revision>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
 
@@ -296,7 +296,8 @@
                         <configuration>
                             <publishingServerId>central</publishingServerId>
                             <autoPublish>true</autoPublish>
-                            <waitUntil>published</waitUntil>
+                            <!-- Central 通过校验后继续自动发布，避免仓库同步延迟阻塞 CLI 发行。 -->
+                            <waitUntil>validated</waitUntil>
                             <excludeArtifacts>
                                 <artifact>flydb-boot2-demo</artifact>
                                 <artifact>flydb-boot3-demo</artifact>

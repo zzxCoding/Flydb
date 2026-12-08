@@ -18,6 +18,10 @@ import com.flydb.core.api.ExecutionObserver;
 
 /** Cross-process local execution journal. A held OS lock, not a heartbeat, proves liveness. */
 public final class RunStore {
+    // 这些字段由调用方从注册目录或执行上下文取得，用于定位任务、授权和绑定预演。
+    private static final List<String> RUN_IDENTIFIERS = Arrays.asList(
+            "project", "environment", "actor", "config", "release", "artifactSha256", "settingsRevision",
+            "profileId", "configRevision", "requestId", "command", "source", "client", "reference");
     private final Path directory;
     private final Map<String, SummaryCache> summaries = new LinkedHashMap<String, SummaryCache>(16, .75f, true) {
         @Override protected boolean removeEldestEntry(Map.Entry<String, SummaryCache> entry) { return size() > 200; }
@@ -179,6 +183,11 @@ public final class RunStore {
             lock = lockChannel.lock();
             events = FileChannel.open(run.resolve("events.jsonl"), StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
             summary = (ObjectNode) StateJson.redact(metadata, secrets);
+            // 凭据字面值可能恰好出现在标识中。仅恢复顶层标识，目标和其他自由文本仍然脱敏。
+            for (String key : RUN_IDENTIFIERS) {
+                JsonNode identifier = metadata.path(key);
+                if (identifier.isTextual()) summary.set(key, identifier);
+            }
             summary.put("schemaVersion", 1).put("id", id).put("status", "RUNNING")
                     .put("startedAt", Instant.now().toString()).put("verification", "NOT_RUN");
             append(StateJson.object().put("type", "STARTED"));
@@ -206,7 +215,15 @@ public final class RunStore {
         public synchronized void finish(String status, JsonNode result, String verification) throws IOException {
             if (terminal) return;
             summary.put("status", status).put("endedAt", Instant.now().toString()).put("verification", verification);
-            if (result != null) summary.set("result", StateJson.redact(result, secrets));
+            if (result != null) {
+                JsonNode redacted = StateJson.redact(result, secrets);
+                JsonNode planId = result.path("planId");
+                // 任务确认使用由执行器生成的 UUID，必须保留原值。
+                if (redacted.isObject() && planId.asText().matches("[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}")) {
+                    ((ObjectNode) redacted).set("planId", planId);
+                }
+                summary.set("result", redacted);
+            }
             if (recordingError != null) summary.put("recording", "INCOMPLETE");
             append(StateJson.object().put("type", "FINISHED").put("status", status));
             terminal = true;

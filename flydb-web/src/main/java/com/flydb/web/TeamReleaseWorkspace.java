@@ -121,10 +121,11 @@ final class TeamReleaseWorkspace {
         }
     }
 
-    ObjectNode upload(String actor, String expected, InputStream input) throws IOException {
+    ObjectNode upload(String actor, String expected, InputStream input, Runnable requireAvailable) throws IOException {
         synchronized (this) { checkRevision(expected); }
         String sha = archive.importZip(input);
         synchronized (this) {
+            requireAvailable.run();
             checkRevision(expected);
             ObjectNode next = state.deepCopy();
             next.putObject("draft").put("baseSha", sha);

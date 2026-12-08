@@ -12,6 +12,27 @@ import static org.assertj.core.api.Assertions.*;
 class TeamServiceTest {
     @TempDir Path dir;
 
+    @Test void startupIdentifiesTheMissingOrShortCredentialWithoutPrintingSecrets() throws Exception {
+        Map<String,String> env = catalogFixture();
+        Path file = dir.resolve("team.json");
+        env.remove("ADMIN");
+        assertThatThrownBy(() -> new TeamCatalog(file, env)).isInstanceOf(WebException.class)
+                .hasMessageContaining("users.admin.tokenEnv").hasMessageContaining("未设置");
+
+        env.put("ADMIN", "short-test-secret");
+        assertThatThrownBy(() -> new TeamCatalog(file, env)).isInstanceOf(WebException.class)
+                .hasMessageContaining("users.admin.tokenEnv").hasMessageContaining("不足 32 个字符")
+                .hasMessageNotContaining("short-test-secret");
+
+        // 即使误把密钥直接填进引用字段，错误信息也只应指出清单位置。
+        ObjectNode catalog = StateJson.read(file);
+        catalog.put("gatewayTokenEnv", "accidentally-inlined-secret");
+        StateJson.write(file, catalog);
+        assertThatThrownBy(() -> new TeamCatalog(file, env)).isInstanceOf(WebException.class)
+                .hasMessageContaining("gatewayTokenEnv").hasMessageContaining("未设置")
+                .hasMessageNotContaining("accidentally-inlined-secret");
+    }
+
     @Test void scopeAndConfigSelectionAreCheckedOnTheService() throws Exception {
         Map<String,String> env = catalogFixture();
         TeamCatalog config = new TeamCatalog(dir.resolve("team.json"), env);
@@ -158,6 +179,187 @@ class TeamServiceTest {
             assertThat(post(server, "/mcp", env.get("READER"), request).at("/result/tools")).hasSize(4);
             assertThat(post(server, "/mcp", env.get("OPERATOR"), request).at("/result/tools")).hasSize(5);
             assertThat(post(server, "/team/catalog", env.get("READER"), StateJson.object()).path("user").asText()).isEqualTo("reader");
+        }
+    }
+
+    @Test void directListenerKeepsOneTrustedAddressAndRequiresAuthentication() throws Exception {
+        Map<String,String> env = catalogFixture();
+        Path catalog = dir.resolve("team.json");
+        assertThatThrownBy(() -> new TeamServer(catalog, dir.resolve("state"), dir, env, "0.0.0.0", 0, "test"))
+                .isInstanceOf(java.io.IOException.class).hasMessageContaining("--bind");
+        String address = Collections.list(java.net.NetworkInterface.getNetworkInterfaces()).stream()
+                .flatMap(network -> Collections.list(network.getInetAddresses()).stream())
+                .filter(ip -> ip instanceof java.net.Inet4Address && !ip.isLoopbackAddress())
+                .map(java.net.InetAddress::getHostAddress).findFirst().orElse(null);
+        org.junit.jupiter.api.Assumptions.assumeTrue(address != null, "需要一个非回环 IPv4 地址");
+        try (TeamServer server = new TeamServer(catalog, dir.resolve("state"), dir, env, address, 0, "test")) {
+            server.start();
+            assertThat(server.origin()).startsWith("http://" + address + ":");
+            assertThat(post(server, "/team/catalog", null, StateJson.object()).path("code").asText()).isEqualTo("AUTH_REQUIRED");
+            assertThat(post(server, "/team/catalog", env.get("READER"), StateJson.object()).path("user").asText()).isEqualTo("reader");
+            int port = new java.net.URL(server.origin()).getPort();
+            try (java.net.Socket request = new java.net.Socket(address, port)) {
+                request.setSoTimeout(5000);
+                String headers = "GET / HTTP/1.1\r\nHost: " + address + ":" + port
+                        + "\r\nOrigin: http://unrelated.example\r\nConnection: close\r\n\r\n";
+                request.getOutputStream().write(headers.getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+                java.io.BufferedReader response = new java.io.BufferedReader(new java.io.InputStreamReader(
+                        request.getInputStream(), java.nio.charset.StandardCharsets.US_ASCII));
+                assertThat(response.readLine()).startsWith("HTTP/1.1 403");
+            }
+        }
+    }
+
+    @Test void driverDownloadPolicyAgreesWithThePublishedConfigurationAndActualRun() throws Exception {
+        Map<String,String> env = catalogFixture();
+        env.put("FLYDB_DRIVER_DOWNLOAD", "never");
+        env.put("FLYDB_OFFLINE", "true");
+        Path manifest = dir.resolve("team.json");
+        ObjectNode registry = StateJson.read(manifest);
+        ObjectNode admin = (ObjectNode) registry.at("/users/admin");
+        admin.put("editConfigFiles", true);
+        ((ObjectNode) admin.path("grants")).put("orders/prod", "manage");
+        java.util.concurrent.atomic.AtomicInteger requests = new java.util.concurrent.atomic.AtomicInteger();
+        com.sun.net.httpserver.HttpServer mirror = com.sun.net.httpserver.HttpServer.create(
+                new java.net.InetSocketAddress("127.0.0.1", 0), 0);
+        mirror.createContext("/", exchange -> {
+            requests.incrementAndGet();
+            exchange.sendResponseHeaders(404, -1);
+            exchange.close();
+        });
+        mirror.start();
+        try {
+            Files.write(dir.resolve("settings.xml"), ("<settings><mirrors><mirror><id>test</id><mirrorOf>*</mirrorOf>"
+                    + "<url>http://127.0.0.1:" + mirror.getAddress().getPort() + "/repo</url>"
+                    + "</mirror></mirrors></settings>").getBytes("UTF-8"));
+            java.io.ByteArrayOutputStream archive = new java.io.ByteArrayOutputStream();
+            try (java.util.zip.ZipOutputStream zip = new java.util.zip.ZipOutputStream(archive)) {
+                zip.putNextEntry(new java.util.zip.ZipEntry("V1__probe.sql"));
+                zip.write("SELECT 1;".getBytes("UTF-8"));
+            }
+            Files.write(dir.resolve("v1.zip"), archive.toByteArray());
+            ((ObjectNode) registry.at("/projects/orders/releases/v1")).put("sha256",
+                    com.flydb.runtime.config.ConfigurationDocument.digest(archive.toByteArray()));
+            StateJson.write(manifest, registry);
+            String connection = "flydb.url=jdbc:mysql://127.0.0.1:1/fixture\n"
+                    + "flydb.driver=com.flydb.fixture.MissingDriver\nflydb.driver-coordinate=fixture:missing-driver:0.0.0\n"
+                    + "flydb.maven-settings=" + dir.resolve("settings.xml") + "\n"
+                    + "flydb.maven-local-repository=" + dir.resolve("m2") + "\n"
+                    + "flydb.driver-cache=" + dir.resolve("cache") + "\n";
+            Files.write(dir.resolve("qa.conf"), connection.getBytes("UTF-8"));
+            try (TeamService team = new TeamService(new TeamCatalog(manifest, env), dir.resolve("state"), dir, env)) {
+                ObjectNode target = StateJson.object().put("project", "orders").put("environment", "qa").put("expectedConfig", "default");
+                for (String[] values : new String[][] {{"auto", "true"}, {"auto", "false"}, {"never", "false"}}) {
+                    ObjectNode original = team.call("admin", "configFile", target);
+                    String saved = connection + "flydb.driver-download=" + values[0] + "\nflydb.offline=" + values[1] + "\n";
+                    team.call("admin", "saveConfigFile", target.deepCopy().put("revision", original.path("revision").asText()).put("content", saved));
+                    boolean canDownload = "auto".equals(values[0]) && "false".equals(values[1]);
+                    ObjectNode settings = team.call("admin", "settings", target);
+                    assertThat(settings.at("/snapshot/effective/flydb.offline").asText()).isEqualTo(values[1]);
+                    assertThat(settings.at("/snapshot/effective/flydb.driver-download").asText()).isEqualTo(canDownload ? "auto" : "never");
+                    assertThat(settings.at("/snapshot/sources/flydb.driver-download").asText())
+                            .isEqualTo("true".equals(values[1]) ? "OFFLINE_MODE" : "FILE");
+                    requests.set(0);
+                    ObjectNode validation = team.call("admin", "validate", target.deepCopy().put("release", "v1"));
+                    assertThat(validation.path("status").asText()).isEqualTo("FAILED");
+                    assertThat(validation.at("/error/code").asText()).isEqualTo("FLYDB-1003");
+                    assertThat(requests.get() > 0).isEqualTo(canDownload);
+                }
+            }
+        } finally { mirror.stop(0); }
+    }
+
+    @Test void environmentRemovalPreservesHistoryPermissionsAndIndependentWorkspace() throws Exception {
+        Map<String,String> env = catalogFixture();
+        Path file = dir.resolve("team.json"), state = dir.resolve("state");
+        ObjectNode target = StateJson.object().put("project", "orders").put("environment", "qa");
+        ObjectNode input = target.deepCopy().put("revision", "none");
+        String taskId;
+        String removedRevision;
+        try (TeamService team = new TeamService(new TeamCatalog(file, env), state, dir, env)) {
+            team.call("admin", "duplicateEnvironment", target.deepCopy().put("name", "uat"));
+            assertThatThrownBy(() -> team.call("reader", "renameEnvironment", input))
+                    .hasFieldOrPropertyWithValue("status", 403);
+            ObjectNode renamed = team.call("admin", "renameEnvironment", input.deepCopy().put("displayName", "订单测试"));
+            assertThat(team.call("reader", "catalog", StateJson.object()).at("/environments/0/displayName").asText()).isEqualTo("订单测试");
+            ObjectNode remove = target.deepCopy().put("revision", renamed.path("revision").asText());
+            assertThatThrownBy(() -> team.call("admin", "removeEnvironment", remove))
+                    .hasFieldOrPropertyWithValue("status", 400);
+            RunStore store = new RunStore(state);
+            try (RunStore.Writer writer = store.start(target.deepCopy().put("command", "migrate").put("actor", "operator"))) {
+                taskId = writer.id();
+                writer.finish("SUCCEEDED", StateJson.object(), "PASSED");
+            }
+            ObjectNode removed = team.call("admin", "removeEnvironment", remove.put("confirmed", true));
+            removedRevision = removed.path("revision").asText();
+            assertThat(team.call("reader", "catalog", StateJson.object()).path("environments").findValuesAsText("environment"))
+                    .contains("uat").doesNotContain("qa");
+            assertThat(team.call("reader", "catalog", StateJson.object()).path("removedEnvironments")).isEmpty();
+            assertThat(team.call("admin", "catalog", StateJson.object()).at("/removedEnvironments/0/environment").asText()).isEqualTo("qa");
+            assertThatThrownBy(() -> team.call("operator", "preview", target.deepCopy().put("release", "v1"), "MCP"))
+                    .hasFieldOrPropertyWithValue("status", 410);
+            assertThat(team.call("reader", "history", target).path("tasks").findValuesAsText("id")).containsExactly(taskId);
+        }
+        try (TeamService restarted = new TeamService(new TeamCatalog(file, env), state, dir, env)) {
+            assertThat(restarted.call("reader", "task", StateJson.object().put("taskId", taskId)).path("verification").asText())
+                    .isEqualTo("PASSED");
+            assertThatThrownBy(() -> restarted.call("admin", "restoreEnvironment", input))
+                    .hasFieldOrPropertyWithValue("status", 409);
+            restarted.call("admin", "restoreEnvironment", target.deepCopy().put("revision", removedRevision));
+            ObjectNode restored = restarted.call("reader", "catalog", StateJson.object());
+            assertThat(restored.path("environments").findValuesAsText("environment")).contains("qa", "uat");
+            assertThat(restored.at("/environments/0/displayName").asText()).isEqualTo("订单测试");
+            assertThat(restored.at("/environments/0/releases/0").asText()).isEqualTo("v1");
+        }
+    }
+
+    @Test void changingEnvironmentIdPreservesAliasesGrantsGroupsAndHistoryAcrossRestart() throws Exception {
+        Map<String,String> env = catalogFixture();
+        Path file = dir.resolve("team.json"), state = dir.resolve("state");
+        ObjectNode registry = StateJson.read(file);
+        ObjectNode admin = (ObjectNode) registry.at("/users/admin");
+        admin.put("manageUsers", true).put("editConfigFiles", true);
+        ((ObjectNode) admin.path("grants")).put("orders/prod", "manage");
+        StateJson.write(file, registry);
+        ObjectNode old = StateJson.object().put("project", "orders").put("environment", "qa");
+        ObjectNode first = old.deepCopy().put("environment", "stage-one");
+        ObjectNode latest = old.deepCopy().put("environment", "uat");
+        String task;
+        try (TeamService service = new TeamService(new TeamCatalog(file, env), state, dir, env)) {
+            RunStore store = new RunStore(state);
+            try (RunStore.Writer writer = store.start(old.deepCopy().put("actor", "operator").put("command", "migrate"))) {
+                task = writer.id();
+                writer.finish("SUCCEEDED", StateJson.object(), "PASSED");
+            }
+            ObjectNode group = service.call("reader", "organize", StateJson.object().put("revision", "initial")
+                    .put("action", "create").put("newName", "测试组"));
+            service.call("reader", "organize", StateJson.object().put("revision", group.path("groupRevision").asText())
+                    .put("action", "moveProfile").put("profileId", "orders/qa").put("name", "测试组"));
+            assertThatThrownBy(() -> service.call("admin", "renameEnvironment", old.deepCopy().put("revision", "none").put("newEnvironment", "PROD")))
+                    .hasFieldOrPropertyWithValue("status", 409);
+            ObjectNode renamed = service.call("admin", "renameEnvironment", old.deepCopy()
+                    .put("revision", "none").put("newEnvironment", "stage-one"));
+            service.call("admin", "renameEnvironment", first.deepCopy()
+                    .put("revision", renamed.path("revision").asText()).put("newEnvironment", "uat"));
+            assertThat(service.call("reader", "catalog", StateJson.object()).at("/environments/0/group").asText()).isEqualTo("测试组");
+            ObjectNode config = service.call("admin", "configFile", latest.deepCopy().put("expectedConfig", "default"));
+            assertThat(config.path("references")).anyMatch(scope -> scope.asText().equals("orders/uat · default"));
+            ObjectNode users = service.manageUsers("admin", StateJson.object(), false);
+            assertThat(users.path("scopes")).anyMatch(scope -> "orders/uat".equals(scope.asText()));
+            ObjectNode change = StateJson.object().put("username", "reader").put("revision", "none").put("disabled", false);
+            change.putObject("grants").put("orders/uat", "execute");
+            service.manageUsers("admin", change, true);
+            assertThatThrownBy(() -> service.call("admin", "duplicateEnvironment", latest.deepCopy().put("name", "QA")))
+                    .hasFieldOrPropertyWithValue("status", 409);
+        }
+        try (TeamService service = new TeamService(new TeamCatalog(file, env), state, dir, env)) {
+            assertThat(service.call("reader", "catalog", StateJson.object(), "MCP").at("/environments/0/environment").asText()).isEqualTo("uat");
+            assertThat(service.call("reader", "catalog", StateJson.object(), "MCP").at("/environments/0/role").asText()).isEqualTo("execute");
+            for (ObjectNode address : Arrays.asList(old, first, latest)) {
+                assertThat(service.call("reader", "tasks", address, "MCP").at("/tasks/0/id").asText()).isEqualTo(task);
+                assertThat(service.call("reader", "history", address).at("/tasks/0/environment").asText()).isEqualTo("uat");
+            }
+            assertThat(service.call("reader", "task", StateJson.object().put("taskId", task)).path("verification").asText()).isEqualTo("PASSED");
         }
     }
 

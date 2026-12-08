@@ -15,15 +15,18 @@ final class RemoteClient {
     private final URI base;
     private final String token;
 
-    RemoteClient(String address, String token) {
+    RemoteClient(String address, String token, boolean allowHttp) {
         URI uri;
         try { uri = URI.create(address == null ? "" : address); }
         catch (IllegalArgumentException e) { throw invalid("在线服务地址格式无效"); }
         String host = uri.getHost();
         boolean loopback = "localhost".equalsIgnoreCase(host) || "127.0.0.1".equals(host) || "[::1]".equals(host);
+        boolean http = "http".equalsIgnoreCase(uri.getScheme());
         if (host == null || uri.getRawUserInfo() != null || uri.getRawQuery() != null || uri.getRawFragment() != null
-                || !("https".equalsIgnoreCase(uri.getScheme()) || (loopback && "http".equalsIgnoreCase(uri.getScheme()))))
-            throw invalid("请通过 --server 或 FLYDB_SERVER_URL 提供 HTTPS 服务地址；本机可使用 http://127.0.0.1:端口");
+                || !(http || "https".equalsIgnoreCase(uri.getScheme())))
+            throw invalid("请通过 --server 或 FLYDB_SERVER_URL 提供有效的在线服务地址");
+        if (http && !loopback && !allowHttp)
+            throw invalid("跨机器默认使用 HTTPS；可信内网 HTTP 直连请显式指定 --allow-http");
         if (token == null || token.trim().isEmpty() || token.contains("\r") || token.contains("\n"))
             throw invalid("请通过 FLYDB_TEAM_TOKEN 注入在线服务访问凭据");
         base = URI.create(uri.toASCIIString().replaceAll("/+$", "") + "/team/");

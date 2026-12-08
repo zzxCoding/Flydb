@@ -30,7 +30,7 @@ final class TeamCatalog {
             throw new IOException("publicOrigin 必须是 HTTPS 源地址");
         projects = mapping(doc, "projects");
         users = object(doc, "users");
-        gateway = secret(doc, "gatewayTokenEnv", environment);
+        gateway = secret(doc, "gatewayTokenEnv", "", environment);
         Set<String> distinct = new HashSet<>();
         if (gateway != null) distinct.add(gateway);
         for (Iterator<String> it = projects.fieldNames(); it.hasNext();) {
@@ -55,7 +55,7 @@ final class TeamCatalog {
             if (user.has("editConfigFiles") && !user.path("editConfigFiles").isBoolean())
                 throw invalid("editConfigFiles 应为布尔值");
             if (user.has("manageUsers") && !user.path("manageUsers").isBoolean()) throw invalid("manageUsers 应为布尔值");
-            String key = secret(user, "tokenEnv", environment);
+            String key = secret(user, "tokenEnv", "users." + actor + ".", environment);
             if (key == null && gateway == null) throw invalid("用户缺少身份入口");
             if (key != null && !distinct.add(key)) throw invalid("每个身份须使用独立凭据");
             if (key != null) keys.put(actor, key);
@@ -191,10 +191,13 @@ final class TeamCatalog {
         if (!node.path(key).isObject() || node.path(key).size() == 0) throw invalid("缺少清单 " + key);
         return (ObjectNode)node.get(key);
     }
-    private static String secret(JsonNode obj, String key, Map<String, String> values) {
+    private static String secret(JsonNode obj, String key, String pathPrefix, Map<String, String> values) {
         if (!obj.has(key)) return null;
         String value = values.get(required(obj, key));
-        if (value == null || value.length() < 32) throw invalid("身份凭据缺失或长度不足 32 字符");
+        // 只显示清单位置，避免运维者误填的密钥出现在日志中。
+        String field = pathPrefix + key;
+        if (value == null) throw invalid(field + " 指定的环境变量未设置，请将它导出到启动 flydb serve 的进程");
+        if (value.length() < 32) throw invalid(field + " 指定的环境变量值不足 32 个字符，请加载该身份的完整密钥");
         return value;
     }
     private static boolean same(String a, String b) {
