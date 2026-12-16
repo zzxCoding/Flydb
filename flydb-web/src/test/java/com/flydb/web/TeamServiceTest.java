@@ -12,6 +12,50 @@ import static org.assertj.core.api.Assertions.*;
 class TeamServiceTest {
     @TempDir Path dir;
 
+    private java.io.InputStream sqlFolder(String... paths) throws Exception {
+        java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
+        try (java.util.zip.ZipOutputStream zip = new java.util.zip.ZipOutputStream(bytes)) {
+            int index = 0;
+            for (String path : paths) {
+                zip.putNextEntry(new java.util.zip.ZipEntry(path));
+                zip.write(("SELECT " + ++index + ";").getBytes("UTF-8"));
+                zip.closeEntry();
+            }
+        }
+        return new java.io.ByteArrayInputStream(bytes.toByteArray());
+    }
+
+    @Test void sqlFolderMergesOnceAndPreservesDraftOnFailure() throws Exception {
+        Map<String,String> env = catalogFixture();
+        ObjectNode scope = StateJson.object().put("project", "orders").put("environment", "qa");
+        String first = "mysql/V1__init.sql", second = "子目录/V1__init.SQL", third = "V2__more.sql";
+        try (TeamService team = new TeamService(new TeamCatalog(dir.resolve("team.json"), env), dir.resolve("state"), dir, env)) {
+            assertThatThrownBy(() -> team.importSql("operator", "orders", "qa", "none", null, false, sqlFolder(first)))
+                    .hasFieldOrPropertyWithValue("status", 403);
+            ObjectNode draft = team.importSql("admin", "orders", "qa", "none", null, false, sqlFolder(first, second));
+            String revision = draft.path("revision").asText();
+            assertThat(draft.path("files").findValuesAsText("path")).containsExactlyInAnyOrder(first, second);
+            for (String invalid : Arrays.asList("../bad.sql", "/bad.sql", "notes.txt", "a//bad.sql", first + "/child.sql")) {
+                assertThatThrownBy(() -> team.importSql("admin", "orders", "qa", revision, null, true, sqlFolder(third, invalid)))
+                        .isInstanceOf(WebException.class);
+            }
+            assertThatThrownBy(() -> team.importSql("admin", "orders", "qa", revision, null, true, sqlFolder()))
+                    .isInstanceOf(WebException.class);
+            assertThatThrownBy(() -> team.importSql("admin", "orders", "qa", "none", null, true, sqlFolder(third)))
+                    .hasFieldOrPropertyWithValue("status", 409);
+            assertThatThrownBy(() -> team.importSql("admin", "orders", "qa", revision, null, false, sqlFolder(third, first)))
+                    .hasFieldOrPropertyWithValue("code", "FILE_EXISTS");
+            assertThat(team.call("admin", "draft", scope)).isEqualTo(draft);
+            ObjectNode merged = team.importSql("admin", "orders", "qa", revision, null, true, sqlFolder(third, first));
+            assertThat(merged.path("files")).hasSize(3);
+            assertThat(team.call("admin", "draftFile", scope.deepCopy().put("path", first)).path("text").asText()).isEqualTo("SELECT 2;");
+            team.call("admin", "publish", scope.deepCopy().put("revision", merged.path("revision").asText()).put("release", "r1"));
+            ObjectNode next = team.importSql("admin", "orders", "qa", "none", "r1", false, sqlFolder("V3__test.sql"));
+            assertThat(next.path("files")).hasSize(4);
+            assertThat(team.call("reader", "releaseFiles", scope.deepCopy().put("release", "r1")).path("files")).hasSize(3);
+        }
+    }
+
     @Test void startupIdentifiesTheMissingOrShortCredentialWithoutPrintingSecrets() throws Exception {
         Map<String,String> env = catalogFixture();
         Path file = dir.resolve("team.json");
@@ -717,6 +761,37 @@ class TeamServiceTest {
             assertThat(team.call("reader","settings",request.deepCopy().put("environment","uat")).at("/snapshot/effective/flydb.user").asText()).isEqualTo("original");
             assertThatThrownBy(() -> team.call("admin","createEnvironment",request.put("environment","stale"))).isInstanceOf(WebException.class);
             assertThat(team.call("reader","catalog",StateJson.object()).path("environments")).hasSize(3);
+        }
+    }
+
+    @Test void copyingIntoAnExistingProjectExplainsHowToChooseAccess() throws Exception {
+        Map<String,String> env = catalogFixture();
+        Path deployment = dir.resolve("team.json");
+        ObjectNode registry = StateJson.read(deployment);
+        ((ObjectNode) registry.at("/users/admin")).put("editConfigFiles", true);
+        ((ObjectNode) registry.at("/users/reader")).put("editConfigFiles", true);
+        ((ObjectNode) registry.at("/users/admin/grants")).put("orders/prod", "manage");
+        StateJson.write(deployment, registry);
+        Files.write(dir.resolve("qa.conf"), "flydb.url=jdbc:mysql://localhost/source\n".getBytes("UTF-8"));
+        try (TeamService team = new TeamService(new TeamCatalog(deployment, env), dir.resolve("state"), dir, env)) {
+            ObjectNode source = StateJson.object().put("project", "orders").put("environment", "qa").put("config", "default");
+            String revision = team.call("admin", "environmentTemplate", source).at("/snapshot/revision").asText();
+            ObjectNode request = StateJson.object().put("project", "7.0").put("environment", "dev");
+            request.set("template", source.put("revision", revision));
+            team.call("admin", "createEnvironment", request);
+
+            ObjectNode destination = request.deepCopy().put("environment", "sit_oracle");
+            assertThatThrownBy(() -> team.call("admin", "createEnvironment", destination))
+                    .hasMessageContaining("所属项目").hasMessageNotContaining("accessFrom");
+            ObjectNode removed = team.call("admin", "removeEnvironment", request.deepCopy().put("revision", "none").put("confirmed", true));
+            assertThatThrownBy(() -> team.call("admin", "createEnvironment", destination))
+                    .hasMessageContaining("已删除环境").hasMessageNotContaining("accessFrom");
+            assertThatThrownBy(() -> team.call("reader", "createEnvironment", destination))
+                    .hasMessageContaining("管理权限").hasMessageNotContaining("已删除环境");
+            team.call("admin", "restoreEnvironment", request.deepCopy().put("revision", removed.path("revision").asText()));
+            team.call("admin", "createEnvironment", destination.put("accessFrom", "dev"));
+            assertThat(team.call("admin", "catalog", StateJson.object()).path("environments").findValuesAsText("environment"))
+                    .contains("sit_oracle");
         }
     }
 

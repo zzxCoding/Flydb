@@ -83,7 +83,7 @@ public final class TeamServer implements AutoCloseable {
             boolean protocol = path.equals("/mcp");
             boolean login = path.equals("/team/login") || path.equals("/team/register"), logout = path.equals("/team/logout");
             boolean accounts = path.matches("/team/(myTokens|createToken|revokeToken|users|updateUser)");
-            boolean upload = path.matches("/team/upload/[A-Za-z0-9_.-]{1,64}/[A-Za-z0-9_.-]{1,64}");
+            boolean upload = path.matches("/team/(upload|importSql)/[A-Za-z0-9_.-]{1,64}/[A-Za-z0-9_.-]{1,64}");
             if (!protocol && !accounts && !login && !logout && !upload && !path.matches("/team/(catalog|environmentTemplate|createEnvironment|renameEnvironment|removeEnvironment|restoreEnvironment|suggestScript|organize|duplicateProject|duplicateEnvironment|history|preview|apply|task|tasks|settings|inspect|configure|saveSettings|configFile|saveConfigFile|validate|undoPreview|undoApply|prepareMaintenance|runMaintenance|releaseFiles|releaseFile|draft|beginDraft|draftFile|saveFile|deleteFile|publish|removeRelease)"))
                 throw new WebException(404, "NOT_FOUND", "未知共享服务入口");
             if (!"POST".equals(exchange.getRequestMethod())) {
@@ -143,8 +143,14 @@ public final class TeamServer implements AutoCloseable {
                     throw new WebException(415, "ZIP_REQUIRED", "请选择 ZIP 制品");
                 String[] parts = path.split("/");
                 ScheduledFuture<?> deadline = deadlines.schedule(exchange::close, 5, TimeUnit.MINUTES);
-                try { WebServer.json(exchange, 200, service.upload(actor, parts[3], parts[4],
-                        requestHeaders.getFirst("X-Flydb-Draft-Revision"), exchange.getRequestBody())); }
+                String revision = requestHeaders.getFirst("X-Flydb-Draft-Revision");
+                try {
+                    ObjectNode result = "importSql".equals(parts[2])
+                            ? service.importSql(actor, parts[3], parts[4], revision, requestHeaders.getFirst("X-Flydb-Base"),
+                                    "true".equals(requestHeaders.getFirst("X-Flydb-Overwrite")), exchange.getRequestBody())
+                            : service.upload(actor, parts[3], parts[4], revision, exchange.getRequestBody());
+                    WebServer.json(exchange, 200, result);
+                }
                 finally { deadline.cancel(false); }
                 return;
             }

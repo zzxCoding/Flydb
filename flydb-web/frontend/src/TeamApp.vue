@@ -729,7 +729,8 @@ onBeforeUnmount(() => {
     </form>
   </main>
   <div v-else class="workbench-shell">
-    <OnlineCreateEnvironment v-if="creating" :selected="env" :environments="account.environments" :api="api" @created="openCreated" @close="creating = false" />
+    <OnlineCreateEnvironment v-if="creating" :selected="env" :environments="account.environments" :removed="account.removedEnvironments"
+      :api="api" @created="openCreated" @close="creating = false" />
     <OnlineEnvironmentManager v-if="environmentManager" :selected="environmentManager === 'removed' ? undefined : environmentManager"
       :removed="account.removedEnvironments || []" :api="api" @close="environmentManager = undefined" @changed="environmentChanged"
       @connection="environmentManager = undefined; nav('settings')" />

@@ -206,6 +206,19 @@ final class TeamDirectory {
         return settings.describeTemplate(templateProfile(actor, source), TeamCatalog.required(source, "config"));
     }
 
+    private WebException missingAccessSource(String actor, String project) {
+        boolean canRestore = false;
+        for (String scope : scopes()) {
+            String[] parts = scope.split("/", 2);
+            if (!project.equals(parts[0]) || catalog.role(actor, project, parts[1]) != TeamCatalog.Role.MANAGE) continue;
+            if (!removed(scope)) return TeamCatalog.invalid("项目标识已存在，请在「所属项目」选择已有项目并确认权限来源，或换一个新项目标识");
+            canRestore = true;
+        }
+        // 已删除环境仍保留项目归属，不向无管理权限的账号暴露环境信息。
+        if (canRestore) return TeamCatalog.invalid("该项目的环境已删除，请先从「已删除环境」恢复一个环境，或换一个新项目标识");
+        return TeamCatalog.invalid("该项目标识不可用，请更换标识或联系管理员分配环境管理权限");
+    }
+
     ObjectNode createEnvironment(String actor, String project, String environment, ObjectNode input) throws IOException {
         String target = project + "/" + environment;
         boolean existingProject = false;
@@ -221,6 +234,8 @@ final class TeamDirectory {
 
         String access = target;
         if (existingProject) {
+            if (!input.path("accessFrom").isTextual() || input.path("accessFrom").asText().trim().isEmpty())
+                throw missingAccessSource(actor, project);
             String source = TeamCatalog.name(TeamCatalog.required(input, "accessFrom"));
             String scope = resolveScope(project + "/" + source);
             catalog.require(actor, project, scope.substring(project.length() + 1), TeamCatalog.Role.MANAGE);

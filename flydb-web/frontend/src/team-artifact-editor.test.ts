@@ -3,6 +3,9 @@ import { createApp, nextTick, type App } from 'vue'
 import { afterEach, expect, it, vi } from 'vitest'
 import TeamArtifacts from './components/TeamArtifacts.vue'
 import { i18n } from './i18n'
+import { downloadZip } from 'client-zip'
+
+vi.mock('client-zip', () => ({ downloadZip: vi.fn(() => new Response('zip')) }))
 
 vi.mock('./components/SqlPreview.vue', () => ({
   default: { props: ['text', 'editable'], emits: ['update:text'], template: '<textarea :value="text" :readonly="!editable" @input="$emit(\'update:text\', $event.target.value)" />' },
@@ -28,7 +31,10 @@ async function mount(manage = true) {
       default: throw new Error(action)
     }
   })
-  app = createApp(TeamArtifacts, { project: 'orders', environment: 'qa', releases: ['v1'], release: 'v1', manage, api, request: vi.fn() }).use(i18n)
+  const request = vi.fn(async (_path: string, _init: RequestInit) => new Response(JSON.stringify({
+    revision: 'r1', base: 'v1', files: [...files, { path: 'mysql/V1__orders.sql', size: 600000 }],
+  })))
+  app = createApp(TeamArtifacts, { project: 'orders', environment: 'qa', releases: ['v1'], release: 'v1', manage, api, request }).use(i18n)
   app.mount(root)
   await vi.waitFor(() => expect(root.querySelector('textarea')).toBeTruthy())
   const save = () => root.querySelector<HTMLButtonElement>('.editor-toolbar button')!.click()
@@ -37,8 +43,44 @@ async function mount(manage = true) {
     input.dispatchEvent(new Event('input'))
     await nextTick()
   }
-  return { root, api, change, save }
+  return { root, api, change, save, request }
 }
+async function chooseFolder(root: HTMLElement, paths: string[]) {
+  const input = root.querySelector<HTMLInputElement>('input[webkitdirectory]')!
+  const files = paths.map(path => Object.defineProperty(new File(['SELECT 1;'], path.split('/').pop()!), 'webkitRelativePath', { value: path }))
+  Object.defineProperty(input, 'files', { value: files, configurable: true })
+  input.dispatchEvent(new Event('change'))
+  await vi.waitFor(() => expect(document.querySelector('.sql-directory')).toBeTruthy())
+  return document.querySelector<HTMLElement>('.sql-directory')!
+}
+it.each([false, true])('imports a folder once, preserving subpaths and replacing conflicts only by choice (%s)', async overwrite => {
+  const { root, request } = await mount()
+  const modal = await chooseFolder(root, ['release/V1__orders.sql', 'release/mysql/V1__orders.sql', 'release/中文/test.SQL', 'release/conf.txt'])
+  expect(modal.textContent).toContain('跳过')
+  expect(modal.textContent).toContain('中文/test.SQL')
+  expect(modal.textContent).not.toContain('conf.txt')
+  expect(request).not.toHaveBeenCalled()
+  if (overwrite) modal.querySelector<HTMLInputElement>('[type=checkbox]')!.click()
+  await nextTick()
+  modal.querySelector<HTMLButtonElement>('.primary')!.click()
+  await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(1))
+  const sent = vi.mocked(downloadZip).mock.lastCall![0] as { name: string }[]
+  expect(sent.map(item => item.name).sort()).toEqual([...(overwrite ? ['V1__orders.sql'] : []), 'mysql/V1__orders.sql', '中文/test.SQL'])
+  expect(request.mock.calls[0][0]).toBe('/team/importSql/orders/qa')
+  expect(request.mock.calls[0][1].headers).toEqual({ 'Content-Type': 'application/zip', 'X-Flydb-Draft-Revision': 'none',
+    'X-Flydb-Base': 'v1', ...(overwrite ? { 'X-Flydb-Overwrite': 'true' } : {}) })
+})
+it('keeps unsaved edits when the selected directory contains no SQL or the user cancels', async () => {
+  const { root, request, change } = await mount()
+  await change(root.querySelector('textarea')!, 'SELECT 42;')
+  const modal = await chooseFolder(root, ['empty/notes.txt'])
+  expect(modal.textContent).toContain('没有 .sql 文件')
+  expect(modal.querySelector<HTMLButtonElement>('.primary')!.disabled).toBe(true)
+  modal.querySelector<HTMLButtonElement>('.dialog-actions button')!.click()
+  await nextTick()
+  expect(root.querySelector('textarea')!.value).toBe('SELECT 42;')
+  expect(request).not.toHaveBeenCalled()
+})
 it('opens SQL immediately and saves a move and the new content in one revision', async () => {
   const { root, api, change, save } = await mount()
   expect(api.mock.calls.map(call => call[0])).toEqual(['draft', 'releaseFiles', 'releaseFile'])
@@ -66,6 +108,7 @@ it('preserves edits on name conflicts and on cancellation, including a cancelled
 })
 it('reads published files without requesting drafts or displaying file mutations for a viewer', async () => {
   const { root, api } = await mount(false)
+  expect(root.querySelector('input[webkitdirectory]')).toBeNull()
   expect(root.querySelector('textarea')!.readOnly).toBe(true)
   expect(root.querySelector('.file-toolbar button, .file-remove, .file-path input, .editor-toolbar button')).toBeNull()
   expect(api.mock.calls.map(call => call[0])).toEqual(['releaseFiles', 'releaseFile'])

@@ -198,7 +198,7 @@ summary.account-trigger::-webkit-details-marker { display: none; }
 }
 .publish-form { align-items: flex-end; }
 .digest code { overflow-wrap: anywhere; }
-.artifact-heading { gap: 12px; }
+.artifact-heading { gap: 12px; flex-wrap: wrap; }
 .file-toolbar, .editor-toolbar, .file-status, .explorer-actions { display: flex; align-items: center; gap: 12px; }
 .file-toolbar { flex-wrap: wrap; margin: 14px 0; }
 .file-toolbar select { max-width: min(65vw, 32em); }

@@ -11,7 +11,8 @@ import java.util.zip.*;
 final class ReleaseArchive {
     private final Path cache;
     private final Path packages;
-    private static final long LIMIT = 512L * 1024 * 1024;
+    static final long LIMIT = 512L * 1024 * 1024;
+    static final int MAX_ENTRIES = 20000;
     ReleaseArchive(Path state) throws IOException {
         cache = Files.createDirectories(state.resolve("artifacts"));
         packages = Files.createDirectories(state.resolve("packages"));
@@ -62,7 +63,7 @@ final class ReleaseArchive {
                 while (files.hasMoreElements()) {
                     ZipEntry entry = files.nextElement();
                     String name = entry.getName();
-                    if (++entries > 20000 || name.isEmpty() || name.startsWith("/") || name.contains("\\") || name.contains(":")
+                    if (++entries > MAX_ENTRIES || name.isEmpty() || name.startsWith("/") || name.contains("\\") || name.contains(":")
                             || Arrays.asList(name.split("/")).contains("..")) throw TeamCatalog.invalid("制品内存在无效路径或文件过多");
                     Path file = sql.resolve(name).normalize();
                     if (!file.startsWith(sql) || (file.equals(sql) && !entry.isDirectory()))
@@ -87,7 +88,7 @@ final class ReleaseArchive {
             });
         }
     }
-    private static long copy(InputStream in, OutputStream out, long limit) throws IOException {
+    static long copy(InputStream in, OutputStream out, long limit) throws IOException {
         byte[] buffer = new byte[32768];
         long total = 0; int n;
         while ((n = in.read(buffer)) != -1) {

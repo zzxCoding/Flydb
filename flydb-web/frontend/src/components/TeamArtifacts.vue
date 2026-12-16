@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import Icon from './Icon.vue'
 import Pagination from './Pagination.vue'
+import SqlDirectoryImport from './SqlDirectoryImport.vue'
 
 const SqlEditor = defineAsyncComponent(() => import('./SqlPreview.vue').then(module => module.default))
 interface FileInfo { path: string; size: number }
@@ -22,6 +23,7 @@ const draftKey = '@draft'
 const source = ref(''), draft = ref<Draft>(), info = ref<Release>(), buffer = ref<Buffer>()
 const busy = ref(false), error = ref(''), feedback = ref(''), query = ref(''), page = ref(0)
 const descriptionInput = ref<HTMLInputElement>()
+const folderInput = ref<HTMLInputElement>(), folderFiles = shallowRef<File[]>([])
 const removedName = ref('')
 const publishName = ref(''), publishedName = ref(''), pathInput = ref<HTMLInputElement>(), editorKey = ref(0), sqlInput = ref<HTMLInputElement>(), zipInput = ref<HTMLInputElement>()
 const target = computed(() => ({ project: props.project, environment: props.environment }))
@@ -35,6 +37,9 @@ const pageSize = 30
 const dirty = computed(() => !!buffer.value && (buffer.value.path !== buffer.value.original || buffer.value.text !== buffer.value.saved || !!buffer.value.naming?.description || !!buffer.value.naming?.version || !!buffer.value.naming?.directory))
 const draftLabel = computed(() => draft.value?.base ? tr('草稿 · 基于 ', 'Draft from ') + draft.value.base :
   draft.value?.source === 'upload' ? tr('草稿 · 上传的 ZIP', 'Draft from ZIP') : tr('共享草稿', 'Shared draft'))
+const folderTarget = computed(() => props.project + ' / ' + props.environment + ' · ' + (hasDraft.value
+  ? tr('合并到', 'Merge into ') + draftLabel.value
+  : source.value ? tr('基于当前版本创建草稿 ', 'Create draft from ') + source.value : tr('创建共享草稿', 'Create shared draft')))
 const date = (value: string) => new Date(value).toLocaleString(locale.value, { hour12: false })
 const leaf = (path: string) => path.slice(path.lastIndexOf('/') + 1)
 const directory = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf('/')))
@@ -115,6 +120,7 @@ function load(preference?: string, path?: string) {
   })
 }
 watch(() => [props.project, props.environment, props.release], () => {
+  folderFiles.value = []
   const preference = explicitRelease ? props.release : undefined
   explicitRelease = false
   buffer.value = undefined
@@ -230,6 +236,37 @@ async function removeFile(file: FileInfo) {
     feedback.value = tr('已从草稿删除 ', 'Removed from draft: ') + file.path
   })
 }
+function scanDirectory(event: Event) {
+  const input = event.target as HTMLInputElement
+  const selected = Array.from(input.files || [])
+  input.value = ''
+  if (!selected.length || busy.value || !draft.value) return
+  error.value = feedback.value = ''
+  folderFiles.value = selected
+}
+async function uploadDirectory(entries: { name: string; input: File }[], overwrite: boolean) {
+  if (busy.value || !draft.value || !entries.length || !discard()) return
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/zip', 'X-Flydb-Draft-Revision': draft.value.revision,
+  }
+  // 有草稿时始终合并到该草稿，避免浏览其他版本时无意替换同事的文件。
+  if (!hasDraft.value && source.value) headers['X-Flydb-Base'] = source.value
+  if (overwrite) headers['X-Flydb-Overwrite'] = 'true'
+  await run(async id => {
+    const { downloadZip } = await import('client-zip')
+    const body = await downloadZip(entries).blob()
+    if (id !== generation) return
+    if (body.size > 512 * 1024 * 1024) throw new Error(tr('上传包超过 512 MiB，请分批导入。', 'Upload exceeds 512 MiB. Import in smaller batches.'))
+    const response = await props.request('/team/importSql/' + props.project + '/' + props.environment, { method: 'POST', headers, body })
+    const data = await response.json()
+    if (id !== generation) return
+    if (!response.ok) throw new Error(data.detail || String(response.status))
+    draft.value = data
+    folderFiles.value = []
+    feedback.value = tr(`已将 ${entries.length} 个 SQL 文件导入共享草稿`, `Imported ${entries.length} SQL files into the shared draft`)
+    await showSource(draftKey, id, entries[0].name)
+  })
+}
 async function uploadZip(event: Event) {
   const input = event.target as HTMLInputElement, file = input.files?.[0]
   input.value = ''
@@ -295,10 +332,14 @@ async function publish() {
         <p class="muted small">{{ manage ? tr('改动先保存到共享草稿，准备好后再发布新版本。', 'Save changes to the shared draft, then publish a new release when ready.') : tr('选择文件查看已发布的 SQL。', 'Select a file to read its published SQL.') }}</p>
       </div>
       <div v-if="manage" class="actions">
+        <input type="file" ref="folderInput" hidden webkitdirectory multiple @change="scanDirectory" />
+        <button class="button compact" :disabled="busy || !draft || (!!source && !working && !info)" @click="folderInput?.click()"><Icon name="folder" />{{ tr('导入 SQL 目录', 'Import SQL folder') }}</button>
         <input type="file" ref="zipInput" hidden accept=".zip,application/zip" @change="uploadZip" />
         <button class="button compact" :disabled="busy || !draft" @click="zipInput?.click()"><Icon name="upload" />{{ tr('上传版本 ZIP', 'Upload release ZIP') }}</button>
       </div>
     </div>
+    <SqlDirectoryImport v-if="manage && draft && folderFiles.length" :files="folderFiles" :busy="busy" :error="error"
+      :existing="hasDraft ? draft.files : files" :destination="folderTarget" @close="folderFiles = []" @apply="uploadDirectory" />
     <div class="file-toolbar">
       <label class="inline-field">{{ tr('版本', 'Version') }}
         <select :value="source" :disabled="busy || (!releases.length && !hasDraft)" @change="changeSource">

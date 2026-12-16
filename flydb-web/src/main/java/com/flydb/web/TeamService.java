@@ -130,11 +130,22 @@ final class TeamService implements AutoCloseable {
             default: throw TeamCatalog.invalid("未知操作");
         }
     }
-    ObjectNode upload(String actor, String p, String e, String expected, InputStream body) throws IOException {
+    private String uploadScope(String actor, String p, String e) {
         String scope = directory.resolveScope(p + "/" + e);
         catalog.require(actor, p, scope.substring(p.length() + 1), TeamCatalog.Role.MANAGE);
         directory.requireAvailable(scope);
+        return scope;
+    }
+    ObjectNode upload(String actor, String p, String e, String expected, InputStream body) throws IOException {
+        String scope = uploadScope(actor, p, e);
         return directory.workspace(scope).upload(actor, expected, body, () -> directory.requireAvailable(scope));
+    }
+    ObjectNode importSql(String actor, String p, String e, String revision, String base, boolean overwrite, InputStream body) throws IOException {
+        String scope = uploadScope(actor, p, e);
+        ObjectNode options = StateJson.object().put("revision", revision);
+        if (base != null) options.put("base", TeamCatalog.name(base));
+        else if ("none".equals(revision)) options.put("base", "");
+        return directory.workspace(scope).importSql(actor, options, overwrite, body, () -> directory.requireAvailable(scope));
     }
     private synchronized ObjectNode updateEnvironment(String actor, String project, String environment,
                                                        String action, ObjectNode input) throws IOException {

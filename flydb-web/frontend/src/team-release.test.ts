@@ -32,6 +32,55 @@ it('keeps focus in both environment identifier inputs', async () => {
   }
 })
 
+it('keeps the copy source when the user picks a conflicting destination project and its permissions', async () => {
+  i18n.global.locale.value = 'zh-CN'
+  const root = document.createElement('div')
+  document.body.append(root)
+  const api = vi.fn(async (action: string) => {
+    if (action === 'environmentTemplate') return {
+      snapshot: { values: {}, effective: {}, revision: 'r1' }, target: 'jdbc:mysql://localhost/****',
+      editableKeys: [], knownKeys: [], defaults: {},
+    }
+    throw new Error('项目标识不可用')
+  })
+  const environments = [
+    { project: '7.1-mysql', environment: 'new_ta', config: 'default', role: 'manage' },
+    { project: '7.0', environment: 'dev', config: 'default', role: 'manage' },
+    { project: 'ReadOnly', environment: 'test', config: 'default', role: 'view' },
+  ]
+  app = createApp(OnlineCreateEnvironment, { environments, removed: [{ project: 'deleted' }], api }).use(i18n)
+  app.mount(root)
+  await vi.waitFor(() => expect(document.querySelector('.environment-dialog code')).toBeTruthy())
+  const form = document.querySelector<HTMLFormElement>('.environment-dialog form')!
+  const project = form.querySelector<HTMLSelectElement>('.form-grid select')!
+  project.value = ''
+  project.dispatchEvent(new Event('change'))
+  await nextTick()
+  const enter = async (placeholder: string, value: string) => {
+    const input = form.querySelector<HTMLInputElement>('input[placeholder="' + placeholder + '"]')!
+    input.value = value
+    input.dispatchEvent(new Event('input'))
+    await nextTick()
+  }
+  await enter('uat', 'sit_oracle')
+  await enter('orders', 'readonly')
+  expect(form.textContent).toContain('管理权限')
+  await enter('orders', 'deleted')
+  expect(form.textContent).toContain('已删除环境')
+  await enter('orders', '7.0')
+  expect(form.querySelector<HTMLButtonElement>('.primary')!.disabled).toBe(true)
+  form.querySelector<HTMLButtonElement>('[role=alert] button')!.click()
+  await nextTick()
+  expect(form.textContent).toContain('7.0 / dev')
+  form.dispatchEvent(new Event('submit'))
+  await vi.waitFor(() => expect(form.textContent).toContain('项目标识不可用'))
+  expect(form.textContent).not.toContain('重新读取来源')
+  expect(api).toHaveBeenCalledWith('createEnvironment', expect.objectContaining({
+    project: '7.0', environment: 'sit_oracle', accessFrom: 'dev',
+    template: expect.objectContaining({ project: '7.1-mysql', environment: 'new_ta', revision: 'r1' }),
+  }))
+})
+
 it.each([
   { personalToken: true, endpoint: 'http://192.0.2.10:8822/mcp', allowHttp: true },
   { personalToken: false, endpoint: 'http://127.0.0.1:8822/mcp', allowHttp: false },

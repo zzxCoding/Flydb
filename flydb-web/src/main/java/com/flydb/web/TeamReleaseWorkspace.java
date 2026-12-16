@@ -134,6 +134,77 @@ final class TeamReleaseWorkspace {
         }
     }
 
+    /** 目录上传只合并 SQL。网络接收期间不锁住共享草稿，提交时再次核对环境和修订号。 */
+    ObjectNode importSql(String actor, ObjectNode options, boolean overwrite, InputStream input, Runnable requireAvailable) throws IOException {
+        synchronized (this) { checkRevision(TeamCatalog.required(options, "revision")); }
+        Files.createDirectories(directory);
+        Map<String, Path> staged = new LinkedHashMap<>();
+        try {
+            stageSql(input, staged);
+            synchronized (this) {
+                requireAvailable.run();
+                ObjectNode next = workingCopy(options);
+                ObjectNode draft = next.with("draft");
+                Map<String, Path> merged = draftFiles(draft);
+                for (Map.Entry<String, Path> file : staged.entrySet()) {
+                    String path = file.getKey();
+                    if (merged.put(path, file.getValue()) != null && !overwrite)
+                        throw new WebException(409, "FILE_EXISTS", "草稿中已有相同路径的文件，请核对后再导入");
+                    draft.with("edits").put(path, file.getValue().getFileName().toString());
+                }
+                checkMergedFiles(merged);
+                replaceDraft(next, actor);
+                staged.clear(); // 提交后文件归草稿所有，不能再清理。
+                return draft();
+            }
+        } finally {
+            for (Path file : staged.values()) Files.deleteIfExists(file);
+        }
+    }
+
+    private void stageSql(InputStream input, Map<String, Path> staged) throws IOException {
+        Path zip = Files.createTempFile(directory, ".sql-import-", ".zip");
+        try {
+            try (OutputStream out = Files.newOutputStream(zip)) { ReleaseArchive.copy(input, out, ReleaseArchive.LIMIT); }
+            long remaining = ReleaseArchive.LIMIT;
+            try (ZipFile archive = new ZipFile(zip.toFile())) {
+                if (archive.size() == 0) throw TeamCatalog.invalid("目录中没有 SQL 文件");
+                if (archive.size() > ReleaseArchive.MAX_ENTRIES) throw TeamCatalog.invalid("制品文件过多");
+                Enumeration<? extends ZipEntry> files = archive.entries();
+                while (files.hasMoreElements()) {
+                    ZipEntry entry = files.nextElement();
+                    String path = entry.getName();
+                    checkSqlPath(path);
+                    if (staged.containsKey(path)) throw TeamCatalog.invalid("导入的 SQL 文件路径重复");
+                    // 路径只写入清单，原始内容写入服务器生成的独立文件，保留编码和换行。
+                    Path blob = Files.createTempFile(directory, "edit-", ".sql");
+                    staged.put(path, blob);
+                    try (CheckedInputStream in = new CheckedInputStream(archive.getInputStream(entry), new CRC32());
+                         OutputStream out = Files.newOutputStream(blob)) {
+                        long size = ReleaseArchive.copy(in, out, remaining);
+                        if (size != entry.getSize() || in.getChecksum().getValue() != entry.getCrc())
+                            throw TeamCatalog.invalid("SQL 文件校验失败，请重新选择目录");
+                        remaining -= size;
+                    }
+                }
+            }
+        } catch (ZipException e) {
+            throw TeamCatalog.invalid("SQL 目录上传不完整，请重新选择目录");
+        } finally { Files.deleteIfExists(zip); }
+    }
+
+    private static void checkMergedFiles(Map<String, Path> files) throws IOException {
+        if (files.size() > ReleaseArchive.MAX_ENTRIES) throw TeamCatalog.invalid("合并后超过 20,000 个文件");
+        long remaining = ReleaseArchive.LIMIT;
+        for (Map.Entry<String, Path> entry : files.entrySet()) {
+            remaining -= Files.size(entry.getValue());
+            if (remaining < 0) throw TeamCatalog.invalid("合并后文件总大小超过 512 MiB");
+            String path = entry.getKey();
+            for (int i = path.indexOf('/'); i >= 0; i = path.indexOf('/', i + 1))
+                if (files.containsKey(path.substring(0, i))) throw TeamCatalog.invalid("文件名与目录重名");
+        }
+    }
+
     synchronized ObjectNode suggestScript(ConfigurationService configs, ObjectNode profile, ObjectNode input) throws IOException {
         checkRevision(TeamCatalog.required(input, "revision"));
         String release = input.path("release").asText("");
@@ -187,7 +258,7 @@ final class TeamReleaseWorkspace {
         for (String name : existing.keySet())
             if (!(rename && name.equals(original)) && (name.startsWith(path + "/") || path.startsWith(name + "/")))
                 throw TeamCatalog.invalid("文件名与目录重名");
-        if (!rename && !existing.containsKey(path) && existing.size() >= 20000) throw TeamCatalog.invalid("制品文件过多");
+        if (!rename && !existing.containsKey(path) && existing.size() >= ReleaseArchive.MAX_ENTRIES) throw TeamCatalog.invalid("制品文件过多");
         if (rename) {
             // 纯改名只变更清单引用，保留 ZIP 内的原始字节及已经保存的覆盖内容。
             JsonNode blob = draft.path("edits").get(original);

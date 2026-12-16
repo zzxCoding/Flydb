@@ -38,7 +38,7 @@ Flydb supports MySQL, PostgreSQL, Oracle, OceanBase, TiDB, DM8, KingbaseES and o
 Download the ZIP from [Releases](https://github.com/zzxCoding/Flydb/releases/latest), extract it and run:
 
 ```bash
-cd flydb-cli-0.3.11
+cd flydb-cli-0.3.12
 bin/flydb web
 ```
 
@@ -77,7 +77,7 @@ bin/flydb info
 ![Flydb Online Service showing project environments, a versioned SQL artifact and its SHA-256 checksum control](./docs/assets/flydb-team-workbench.en.png)
 *Flydb 0.3.10 Online Service. The project, database addresses and SQL shown are demo data.*
 
-Run the team service on a host that can connect to your target databases. Upload a SQL ZIP or edit a shared draft in the web UI, then publish a version pinned by its digest. Grant view, execute or manage access by environment and review the target, artifact digest and SQL plan before applying changes.
+Run Flydb Online on a host that can connect to your target databases. In Release files, select a local folder, review SQL files from all subfolders and check for matching paths before merging them into the shared draft. You can also upload a ZIP or edit SQL online. Publish a version pinned by its digest. Grant view, execute or manage access by environment and review the target, artifact digest and SQL plan before applying changes.
 
 In CI, use `flydb remote` to upload, preview, apply and wait for verification. MCP-capable agents can connect to the same service. The web, remote CLI and remote MCP can open the same task report, subject to permissions. Keep organizational approvals in your existing CI or release platform. See the [online service guide](./docs/getting-started/team-service.md) (in Chinese) for first-time setup, the Linux service script, LAN access and upgrades.
 
@@ -154,7 +154,7 @@ Plain Java applications depend on `flydb-core`:
 <dependency>
   <groupId>io.github.zzxcoding</groupId>
   <artifactId>flydb-core</artifactId>
-  <version>0.3.11</version>
+  <version>0.3.12</version>
 </dependency>
 ```
 
@@ -165,13 +165,13 @@ Spring Boot applications pick the matching starter; it runs `migrate` during con
 <dependency>
   <groupId>io.github.zzxcoding</groupId>
   <artifactId>flydb-spring-boot-3-starter</artifactId>
-  <version>0.3.11</version>
+  <version>0.3.12</version>
 </dependency>
 <!-- Spring Boot 2.7 / Java 8 -->
 <dependency>
   <groupId>io.github.zzxcoding</groupId>
   <artifactId>flydb-spring-boot-2-starter</artifactId>
-  <version>0.3.11</version>
+  <version>0.3.12</version>
 </dependency>
 ```
 
@@ -215,7 +215,7 @@ The full reactor, including the Boot 3 modules, is built with Java 17; the Boot 
 ./mvnw verify
 ```
 
-The CLI distribution is generated at `flydb-cli/target/flydb-cli-0.3.11.zip`. The core module enforces an 80% JaCoCo line-coverage gate and zero non-test runtime dependencies via Maven Enforcer.
+The CLI distribution is generated at `flydb-cli/target/flydb-cli-0.3.12.zip`. The core module enforces an 80% JaCoCo line-coverage gate and zero non-test runtime dependencies via Maven Enforcer.
 
 Database integration contracts are skipped by default. Set `-Pmysql`/`-Ppostgresql` and `-Dflydb.integration.database=<dialect>` explicitly to start temporary databases and run the selected tests. The full matrix runs in `.github/workflows/ci.yml`.
 
